@@ -2,7 +2,15 @@
 
 **Unlimited is an unofficial engine patch for Need for Speed: Most Wanted (2005), PC 1.3, developed by XssentialPilar.** It integrates compatible Xbox 360 and remaster assets into the PC game's own loading and rendering systems, extends local split screen, and adds DISCX, new display controls and protection against save corruption.
 
-[Latest release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
+[Gameplay trailer](#gameplay-trailer) · [Latest release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
+
+## Gameplay trailer
+
+[![Most Wanted Unlimited gameplay trailer with the Lancer Evolution VIII in Rockport](artwork/trailer-v7.jpg)](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Trailer-V7-Surround-7.1.mkv)
+
+[Download the gameplay trailer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Trailer-V7-Surround-7.1.mkv) · **1:30** · **60 FPS** · **MKV with FLAC 7.1 surround** · **455 MB**
+
+See the Xbox 360 effects, local split screen for two to four players, and DISCX in action. Music by Three Days Grace, “Animal I Have Become.”
 
 ## What makes Unlimited different
 
