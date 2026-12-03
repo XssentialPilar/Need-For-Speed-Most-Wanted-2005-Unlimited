@@ -48,7 +48,7 @@ Current release **v1.1.0-beta.2**. Setup requires a supported PC 1.3 installatio
 3. Run Setup and select the folder containing the supported PC 1.3 `speed.exe`. Launch the game from your usual shortcut.
 4. For the Xbox 360 world shaders, select **DirectX 9**, turn on **Xbox 360 effects** in the Video menu and restart.
 
-Setup backs up replaced files under `UnlimitedCommunity/BeforeUnlimited`. DirectX 11, DirectX 12 and Vulkan presentation modes are experimental. [Player guide](docs/player-guide.md) · [Beta verification and known limits](docs/verification-1.1.0-beta.1.md)
+Setup backs up replaced files under `UnlimitedCommunity/BeforeUnlimited`. DirectX 11, DirectX 12 and Vulkan presentation modes are experimental. [Player guide](docs/player-guide.md) · [Beta.2 verification and known limits](docs/verification-1.1.0-beta.2.md)
 
 ## Credits and licensing
 
