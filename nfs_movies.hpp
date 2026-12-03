@@ -193,11 +193,16 @@ bool ReadMovieContainer(FILE* file, bool pal, bool requireHd, MovieFrameSize& si
         std::memcmp(header.codec, "06PV", 4) != 0 || header.headerBytes != sizeof(header) ||
         !header.frames || !header.maxVideoPacket || !header.rateDenominator) return false;
     size = header.size;
-    const bool hd = (size.width == 1280 && size.height == 720) ||
+    const bool hd = (size.width == 1024 && size.height == 576) ||
+                    (size.width == 1280 && size.height == 720) ||
                     (size.width == 1920 && (size.height == 1080 || size.height == 1088));
     if (!hd && (requireHd || size.width != 1024 || size.height != 512)) return false;
-    const float expectedRate = pal ? 25.0f : 30000.0f / 1001.0f;
-    if (std::fabs(static_cast<float>(header.rateNumerator) / header.rateDenominator - expectedRate) > 0.1f) return false;
+    const float frameRate = static_cast<float>(header.rateNumerator) / header.rateDenominator;
+    const bool atNtscRate = std::fabs(frameRate - 30000.0f / 1001.0f) <= 0.1f;
+    const bool atPalRate = pal && std::fabs(frameRate - 25.0f) <= 0.1f;
+    // Localized filenames still follow the regional lookup of the installed
+    // game. The replacement's own clock drives its video playback.
+    if (!(atPalRate || ((requireHd || !pal) && atNtscRate))) return false;
 
     // The legacy player allocates from the advertised metadata. Verify the
     // whole packet table and check the dimensions of every VP6 keyframe.
@@ -330,12 +335,22 @@ bool InstallMovieReplacement() {
     return true;
 }
 
-bool InstallMoviePresentation() {
+bool InstallMoviePresentation(std::uintptr_t worldRenderer) {
     constexpr std::uintptr_t drawCall = 0x19a03f, uploadCall = 0x126030;
-    constexpr std::uint8_t originalDraw[] = {0xe8, 0x1c, 0x74, 0xff, 0xff};
-    if (!RedirectCall(drawCall, movieDrawOriginal, reinterpret_cast<std::uintptr_t>(&DrawMovieQuad))) return false;
+    const auto base = reinterpret_cast<std::uintptr_t>(engine);
+    const auto draw = reinterpret_cast<std::uintptr_t>(&DrawMovieQuad);
+    std::array<std::uint8_t, 5> previousDraw{};
+    std::memcpy(previousDraw.data(), &GameValue<std::uint8_t>(drawCall), previousDraw.size());
+
+    bool installed = RedirectCall(drawCall, movieDrawOriginal, draw);
+    if (!installed && worldRenderer) {
+        // World360's film quad fixes the UVs to 0..1, including unused texels
+        // in allocations padded by the decoder. Both callers use the same ABI.
+        installed = RedirectCall(drawCall, worldRenderer + 0x2dc70 - base, draw);
+    }
+    if (!installed) return false;
     if (!RedirectCall(uploadCall, movieUploadOriginal, reinterpret_cast<std::uintptr_t>(&UploadMovieFrame))) {
-        WriteGameBytes(drawCall, originalDraw, sizeof(originalDraw));
+        WriteGameBytes(drawCall, previousDraw.data(), previousDraw.size());
         return false;
     }
     nativeMovieInstalled = InstallNativeMoviePass();

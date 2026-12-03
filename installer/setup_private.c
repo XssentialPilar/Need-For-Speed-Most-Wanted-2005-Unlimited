@@ -249,11 +249,13 @@ static BOOL valid_hd_movie(HANDLE file, BOOL pal) {
         header[0] != 0x6468564d || header[1] != sizeof(header) || header[2] != 0x56503630 ||
         !header[4] || !header[5] || header[5] > length.QuadPart || !header[7]) return FALSE;
     const DWORD width = header[3] & 0xffff, height = header[3] >> 16;
-    if (!(width == 1280 && height == 720) && !(width == 1920 && (height == 1080 || height == 1088))) return FALSE;
-    LONGLONG error = pal ? (LONGLONG)header[6] - 25LL * header[7]
-                         : 1001LL * header[6] - 30000LL * header[7];
-    if (error < 0) error = -error;
-    if (pal ? 10 * error > header[7] : 10 * error > 1001LL * header[7]) return FALSE;
+    if (!(width == 1024 && height == 576) && !(width == 1280 && height == 720) &&
+        !(width == 1920 && (height == 1080 || height == 1088))) return FALSE;
+    LONGLONG ntsc_error = 1001LL * header[6] - 30000LL * header[7];
+    LONGLONG pal_error = (LONGLONG)header[6] - 25LL * header[7];
+    if (ntsc_error < 0) ntsc_error = -ntsc_error;
+    if (pal_error < 0) pal_error = -pal_error;
+    if (10 * ntsc_error > 1001LL * header[7] && (!pal || 10 * pal_error > header[7])) return FALSE;
 
     const DWORD largest_packet = (header[5] + 3) & ~3u;
     DWORD frames = 0;

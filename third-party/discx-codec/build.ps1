@@ -37,11 +37,17 @@ Get-VerifiedArchive $archive "https://ffmpeg.org/releases/$sourceName" 'D4FCB164
 $missing = foreach ($lib in $libraryNames) {
     if (-not (Test-Path -LiteralPath (Join-Path $root "$lib/$lib.a"))) { $lib }
 }
-if ($missing -or !(Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $recipeHash) {
-    if (!(Test-Path -LiteralPath (Join-Path $root 'configure'))) {
-        & tar.exe -xf $archive -C $Cache
-        if ($LASTEXITCODE) { throw 'FFmpeg source extraction failed' }
-    }
+$missingHeaders = foreach ($header in @('libavformat/avformat.h', 'libavcodec/avcodec.h',
+                                      'libavutil/channel_layout.h', 'libswresample/swresample.h')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root $header))) { $header }
+}
+$needsBuild = $missing -or !(Test-Path -LiteralPath (Join-Path $root 'libavutil/avconfig.h')) -or
+              !(Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $recipeHash
+if ($missingHeaders -or $needsBuild) {
+    & tar.exe -xf $archive -C $Cache
+    if ($LASTEXITCODE) { throw 'FFmpeg source extraction failed' }
+}
+if ($needsBuild) {
     $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
     $bash = Join-Path $gitRoot 'usr/bin/bash.exe'
     if (!(Test-Path -LiteralPath $bash)) { throw 'Git for Windows with Bash is required to build the audio decoder' }

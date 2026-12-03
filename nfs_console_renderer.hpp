@@ -65,6 +65,23 @@ void __cdecl InitializeWorldScene() {
     if (LogFile log; log.file) std::fprintf(log.file, "World scene: frontend sky and lighting initialized\n");
 }
 
+bool SkipUnusedWorldShadowSurface() {
+    if (!rendererBase) return false;
+    // This component only stores and releases this standalone surface.
+    // The shadow views use the engine's matched render/depth atlas.
+    auto* instruction = reinterpret_cast<std::uint8_t*>(rendererBase + 0x3540c);
+    std::uint8_t expected[]{
+        0x8b,0x0d,0xdc,0x2b,0x98,0x00, 0xa1,0xb1,0x86,0x6c,0x00, 0x6a,0x00,
+        0x68,0,0,0,0, 0x8b,0x11, 0x6a,0x00, 0x6a,0x00, 0x6a,0x00, 0x6a,0x4b,
+        0x50,0x50,0x51, 0xff,0x52,0x74
+    };
+    const auto slot = rendererBase + 0x61120;
+    std::memcpy(expected + 14, &slot, sizeof(slot));
+    constexpr std::uint8_t jump[]{0xeb, sizeof(expected) - 2};
+    return std::memcmp(instruction, expected, sizeof(expected)) == 0 &&
+           WriteCodeBytes(instruction, jump, sizeof(jump));
+}
+
 const char* SelectWorldRenderer() {
     if (!openGameFile || nativePassesAtStartup != 9) return "PC";
     const unsigned profile = GetPrivateProfileIntW(L"Graphics", L"X360WorldShaders", 1, settingsPath);

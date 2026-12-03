@@ -47,7 +47,12 @@ HWND gameFocusWindow = nullptr;
 unlimited_display::WindowHost displayHost;
 unlimited_display::Mode requestedWindowMode = unlimited_display::Mode::Exclusive;
 bool displayResetInstalled = false;
+bool rebuildingDisplay = false;
+bool resettingDevice = false;
+bool displayResetDeferred = false;
+bool presentationSuspended = false;
 bool windowModePending = false;
+DWORD displayDeviceThread = 0;
 bool frameStatistics = false;
 std::atomic<unsigned> lastFrameApi{0};
 IDirect3D9* trackedFactory;
@@ -635,6 +640,10 @@ bool InstallFrameLimitMenu() {
 }
 
 constexpr std::uintptr_t shadowSetting = 0x501830;
+constexpr std::uintptr_t shadowQualityLimit = 0x5018b8;
+constexpr std::array shadowSizes{0u, 1024u, 2048u, 3072u, 4096u};
+constexpr std::uintptr_t openGraphicsOptions = 0x51ca20;
+unsigned allocatedShadowSize = 0;
 constexpr std::uintptr_t textureFiltering = 0x501818;
 constexpr std::uintptr_t mipSkipCount = 0x582ae0;
 constexpr std::uintptr_t worldLodSetting = 0x5017f4;
@@ -645,6 +654,117 @@ constexpr std::uintptr_t shadowPath = 0x582c08;
 constexpr D3DFORMAT df16 = static_cast<D3DFORMAT>(MAKEFOURCC('D','F','1','6'));
 constexpr D3DFORMAT intz = static_cast<D3DFORMAT>(MAKEFOURCC('I','N','T','Z'));
 D3DFORMAT shadowDepthFormat = D3DFMT_UNKNOWN;
+bool consoleShadowAtlas = false;
+
+int& PendingShadowQuality() {
+    auto** options = GameValue<std::uint8_t**>(openGraphicsOptions);
+    return HudField<int>(*options, 0x80);
+}
+
+void __fastcall DrawShadowQuality(std::uint8_t* option) {
+    constexpr const char* spanish[] = {"Desactivadas", "Medias", "Altas", "Muy altas", "Ultra"};
+    constexpr const char* english[] = {"Off", "Medium", "High", "Very high", "Ultra"};
+    const int quality = std::clamp(PendingShadowQuality(), 0, GameValue<int>(shadowQualityLimit));
+    const bool isSpanish = GameValue<int>(0x4f41c0) == 4;
+    const char* label = (isSpanish ? spanish : english)[quality];
+    unsigned size = shadowSizes[quality];
+    if (quality == GameValue<int>(shadowSetting) && allocatedShadowSize)
+        size = allocatedShadowSize;
+    char value[48]{};
+    if (size) std::snprintf(value, sizeof(value), "%s (%u)", label, size);
+    else std::snprintf(value, sizeof(value), "%s", label);
+
+    // Preserve the game's localized Shadows label and bind the named value
+    // to the same FE label/value pair used by stock discrete settings.
+    if (auto* title = HudField<std::uint8_t*>(option, 0x2c)) {
+        HudField<std::uint32_t>(title, 0x60) = 0x1052ed5b;
+        auto& flags = HudField<std::uint32_t>(title, 0x1c);
+        flags |= 0x400000u;
+        using ResolveText = void (__thiscall*)(void*, void*);
+        if (auto* localization = GameValue<ResolveText**>(0x51dd08))
+            (*localization)[0](localization, title);
+        flags = (flags & ~2u) | 0x400000u;
+    }
+    if (auto* text = HudField<std::uint8_t*>(option, 0x30)) {
+        GameFunction<void (__thiscall*)(std::uint8_t*, const char*)>(0x1bcc10)(text, value);
+        HudField<std::uint32_t>(text, 0x1c) |= 0x400000u;
+    }
+}
+
+void __fastcall ChangeShadowQuality(std::uint8_t* option, void*, const char*, std::int32_t message) {
+    constexpr std::uint32_t left = 0x9120409e, right = 0xb5971bf1;
+    const auto event = static_cast<std::uint32_t>(message);
+    if (event != left && event != right) return;
+    int& quality = PendingShadowQuality();
+    const int next = std::clamp(quality + (event == left ? -1 : 1), 0, GameValue<int>(shadowQualityLimit));
+    if (next == quality) return;
+    quality = next;
+    option[0x2a] = 1;
+    DrawShadowQuality(option);
+}
+
+void __fastcall AttachShadowQuality(std::uint8_t* screen, void*, void* slider, int visible) {
+    using AddOption = void (__thiscall*)(std::uint8_t*, void*, int);
+    const auto addSlider = GameFunction<AddOption>(0x188860);
+    if (!slider || *static_cast<void***>(slider) != GameFunction<void**>(0x49be28)) {
+        addSlider(screen, slider, visible);
+        return;
+    }
+    using Allocate = void* (__cdecl*)(std::size_t);
+    void* option = GameFunction<Allocate>(0x252ad0)(0x5c);
+    if (!option) {
+        addSlider(screen, slider, visible);
+        return;
+    }
+
+    using Destroy = void* (__thiscall*)(void*, unsigned);
+    GameFunction<Destroy>(0x1286a0)(slider, 1);
+    using Construct = void (__thiscall*)(void*, bool);
+    GameFunction<Construct>(0x11a8f0)(option, GameValue<int>(shadowQualityLimit) > 0);
+    static std::array<void*, 15> methods{};
+    if (!methods[0]) {
+        std::copy_n(*static_cast<void***>(option), methods.size(), methods.begin());
+        methods[1] = reinterpret_cast<void*>(&ChangeShadowQuality);
+        methods[3] = reinterpret_cast<void*>(&DrawShadowQuality);
+    }
+    *static_cast<void***>(option) = methods.data();
+    GameFunction<AddOption>(0x188570)(screen, option, visible);
+}
+
+UINT ShadowResolutionLimit(const D3DCAPS9& caps) {
+    return std::min(caps.MaxTextureWidth / (consoleShadowAtlas ? 2u : 1u), caps.MaxTextureHeight);
+}
+
+void __cdecl ConfigureShadowQualityLimit() {
+    GameFunction<void (__cdecl*)()>(0x2d2100)();
+    auto& limit = GameValue<int>(shadowQualityLimit);
+    auto* device = GameValue<IDirect3DDevice9*>(0x582bdc);
+    D3DCAPS9 caps{};
+    if (limit != 2 || !device || FAILED(device->GetDeviceCaps(&caps))) return;
+    if (caps.TextureCaps & D3DPTEXTURECAPS_POW2) return;
+    const UINT supported = ShadowResolutionLimit(caps);
+    if (supported >= shadowSizes[4]) limit = 4;
+    else if (supported >= shadowSizes[3]) limit = 3;
+}
+
+bool InstallShadowQualityMenu() {
+    constexpr std::uintptr_t first = 0x2dfa02, reset = 0x2db0d5, attach = 0x1299ea;
+    constexpr std::uintptr_t caps = 0x2d2100, nativeRow = 0x188860;
+    constexpr std::uint8_t firstCall[]{0xe8,0xf9,0x26,0xff,0xff};
+    constexpr std::uint8_t resetCall[]{0xe8,0x26,0x70,0xff,0xff};
+    constexpr std::uint8_t attachCall[]{0xe8,0x71,0xee,0x05,0x00};
+    if (!MatchGameBytes(first,firstCall,sizeof(firstCall)) || !MatchGameBytes(reset,resetCall,sizeof(resetCall)) ||
+        !MatchGameBytes(attach,attachCall,sizeof(attachCall))) return false;
+    const auto base = reinterpret_cast<std::uintptr_t>(engine);
+    const auto replacement = reinterpret_cast<std::uintptr_t>(&ConfigureShadowQualityLimit);
+    if (!RedirectCall(first, caps, replacement)) return false;
+    if (RedirectCall(reset, caps, replacement)) {
+        if (RedirectCall(attach, nativeRow, reinterpret_cast<std::uintptr_t>(&AttachShadowQuality))) return true;
+        RedirectCall(reset, replacement - base, base + caps);
+    }
+    RedirectCall(first, replacement - base, base + caps);
+    return false;
+}
 
 struct ShadowFormat {
     int path;
@@ -706,17 +826,17 @@ public:
         if (color) color->Release();
     }
 
-    bool Create(IDirect3DDevice9* device, UINT size, D3DFORMAT format) {
+    bool Create(IDirect3DDevice9* device, UINT width, UINT height, D3DFORMAT format) {
         D3DSURFACE_DESC colorDesc{}, depthDesc{};
-        return SUCCEEDED(device->CreateTexture(size, size, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+        return SUCCEEDED(device->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
                                                D3DPOOL_DEFAULT, &color, nullptr)) &&
-               SUCCEEDED(device->CreateTexture(size, size, 1, D3DUSAGE_DEPTHSTENCIL, format,
+               SUCCEEDED(device->CreateTexture(width, height, 1, D3DUSAGE_DEPTHSTENCIL, format,
                                                D3DPOOL_DEFAULT, &depth, nullptr)) &&
                SUCCEEDED(color->GetSurfaceLevel(0, &colorSurface)) &&
                SUCCEEDED(depth->GetSurfaceLevel(0, &depthSurface)) &&
                SUCCEEDED(colorSurface->GetDesc(&colorDesc)) && SUCCEEDED(depthSurface->GetDesc(&depthDesc)) &&
-               colorDesc.Width == size && colorDesc.Height == size &&
-               depthDesc.Width == size && depthDesc.Height == size;
+               colorDesc.Width == width && colorDesc.Height == height &&
+               depthDesc.Width == width && depthDesc.Height == height;
     }
 
     void Publish() {
@@ -738,33 +858,37 @@ private:
 HRESULT __cdecl CreateShadowTargets() {
     auto* device = GameValue<IDirect3DDevice9*>(0x582bdc);
     const int path = GameValue<int>(shadowPath);
-    const int quality = GameValue<int>(shadowSetting);
+    const int quality = std::clamp(GameValue<int>(shadowSetting), 0, static_cast<int>(shadowSizes.size() - 1));
     lastShadowSetting = quality;
+    allocatedShadowSize = 0;
     if (quality <= 0) return S_OK;
 
     D3DCAPS9 caps{};
-    const UINT requested = quality >= 2 ? 2048u : 1024u;
-    const UINT supported = device && SUCCEEDED(device->GetDeviceCaps(&caps))
-                               ? std::min(caps.MaxTextureWidth, caps.MaxTextureHeight) : 1024u;
+    const UINT requested = shadowSizes[quality];
+    const bool hasCaps = device && SUCCEEDED(device->GetDeviceCaps(&caps));
+    const UINT columns = consoleShadowAtlas ? 2 : 1;
+    const UINT supported = hasCaps ? ShadowResolutionLimit(caps) : 1024u;
     const auto format = shadowDepthFormat != D3DFMT_UNKNOWN ? shadowDepthFormat
                         : path == 1 ? D3DFMT_D24S8
                         : path == 2 ? df16 : D3DFMT_UNKNOWN;
     static const float originalSlope = GameValue<float>(shadowSlopeBias);
-    for (const UINT size : {2048u, 1024u, 512u}) {
+    for (const UINT size : {4096u, 3072u, 2048u, 1024u, 512u}) {
         if (!device || format == D3DFMT_UNKNOWN || size > std::min(supported, requested)) continue;
+        const UINT width = size * columns;
         ShadowTargets targets;
-        if (!targets.Create(device, size, format)) continue;
-        const UINT oldSize = GameValue<UINT>(shadowWidth);
-        if (!WriteGameBytes(shadowWidth, &size, sizeof(size))) break;
+        if (!targets.Create(device, width, size, format)) continue;
+        const UINT oldWidth = GameValue<UINT>(shadowWidth);
+        if (!WriteGameBytes(shadowWidth, &width, sizeof(width))) break;
         if (!WriteGameBytes(shadowHeight, &size, sizeof(size))) {
-            WriteGameBytes(shadowWidth, &oldSize, sizeof(oldSize));
+            WriteGameBytes(shadowWidth, &oldWidth, sizeof(oldWidth));
             break;
         }
         GameValue<float>(shadowSlopeBias) = originalSlope * (static_cast<float>(size) / 1024.0f);
         targets.Publish();
+        allocatedShadowSize = size;
         if (LogFile log; log.file) {
-            std::fprintf(log.file, "Shadow map: game_quality=%d requested=%u allocated=%ux%u\n",
-                         quality, requested, size, size);
+            std::fprintf(log.file, "Shadow map: game_quality=%d requested=%u allocated=%ux%u columns=%u\n",
+                         quality, requested, width, size, columns);
         }
         return S_OK;
     }
@@ -781,14 +905,18 @@ HRESULT __cdecl CreateShadowTargets() {
     return E_FAIL;
 }
 
-bool InstallShadowAllocation() {
+bool InstallShadowAllocation(bool consoleRenderer) {
     constexpr std::uint8_t oldCall[] = {0xe8, 0x6f, 0xaf, 0, 0};
     constexpr std::uint8_t originalGetter[] = {0xb8, 0, 4, 0, 0, 0xc3};
+    constexpr std::uint8_t consoleWidth[] = {0xb8, 0, 16, 0, 0, 0xc3};
+    constexpr std::uint8_t consoleHeight[] = {0xb8, 0, 8, 0, 0, 0xc3};
     constexpr std::uintptr_t callOffset = 0x2bd7fc;
     if (!MatchGameBytes(callOffset, oldCall, sizeof(oldCall)) ||
-        !MatchGameBytes(shadowWidth - 1, originalGetter, sizeof(originalGetter)) ||
-        !MatchGameBytes(shadowHeight - 1, originalGetter, sizeof(originalGetter))) return false;
-    return RedirectCall(callOffset, 0x2c8770, reinterpret_cast<std::uintptr_t>(&CreateShadowTargets));
+        !MatchGameBytes(shadowWidth - 1, consoleRenderer ? consoleWidth : originalGetter, sizeof(originalGetter)) ||
+        !MatchGameBytes(shadowHeight - 1, consoleRenderer ? consoleHeight : originalGetter, sizeof(originalGetter))) return false;
+    if (!RedirectCall(callOffset, 0x2c8770, reinterpret_cast<std::uintptr_t>(&CreateShadowTargets))) return false;
+    consoleShadowAtlas = consoleRenderer;
+    return true;
 }
 
 bool InstallShadowContinuity() {
@@ -1155,12 +1283,72 @@ void RecordDisplayMode(IDirect3DDevice9* device,D3DPRESENT_PARAMETERS& caller,co
     UpdateAspect(caller.BackBufferWidth, caller.BackBufferHeight);
 }
 
+HWND DisplayWindow() {
+    return requestedDisplay.hDeviceWindow ? requestedDisplay.hDeviceWindow : gameFocusWindow;
+}
+
+bool DisplayWindowReady(HWND window) {
+    RECT client{};
+    if (!window || IsIconic(window) || !GetClientRect(window, &client) ||
+        client.right <= client.left || client.bottom <= client.top) return false;
+    if (requestedDisplay.Windowed) return true;
+    DWORD foreground = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+    return foreground == GetCurrentProcessId();
+}
+
+struct DisplayOperation {
+    explicit DisplayOperation(bool& flag) : active(flag) { active = true; }
+    ~DisplayOperation() { active = false; }
+    bool& active;
+};
+
+constexpr std::uintptr_t displayRebuildEntry = 0x2db0d0;
+extern "C" { __attribute__((used)) std::uintptr_t mwDisplayRebuildContinuation = 0; }
+
+__attribute__((naked)) HRESULT __cdecl RunOriginalDisplayRebuild() {
+    asm("subl $8,%esp\npushl %esi\npushl %edi\njmpl *_mwDisplayRebuildContinuation");
+}
+
+HRESULT __cdecl RebuildGameDisplay() {
+    if (!trackedDevice) return RunOriginalDisplayRebuild();
+    if (GetCurrentThreadId() != displayDeviceThread || rebuildingDisplay ||
+        resettingDevice || displayHost.Applying()) return D3DERR_DEVICELOST;
+    DisplayOperation operation(rebuildingDisplay);
+    const auto ready = trackedDevice->TestCooperativeLevel();
+    if (!DisplayWindowReady(DisplayWindow()) || (ready != D3D_OK && ready != D3DERR_DEVICENOTRESET)) {
+        if (!displayResetDeferred) {
+            if (LogFile log; log.file) std::fputs("Display recovery: deferred while the device or window is unavailable\n", log.file);
+        }
+        displayResetDeferred = true;
+        return D3DERR_DEVICELOST;
+    }
+    const auto result = RunOriginalDisplayRebuild();
+    if (SUCCEEDED(result)) displayResetDeferred = false;
+    return result;
+}
+
+bool InstallDisplayRebuildGuard() {
+    // World360 can replace a retail caller and invoke this routine itself.
+    // Intercept its validated prologue so both routes reach the same guard.
+    constexpr std::uint8_t prologue[] = {0x83,0xec,0x08,0x56,0x57,0xe8,0x26,0x70,0xff,0xff};
+    if (!MatchGameBytes(displayRebuildEntry,prologue,sizeof(prologue))) return false;
+    std::uint8_t jump[] = {0xe9,0,0,0,0};
+    mwDisplayRebuildContinuation = reinterpret_cast<std::uintptr_t>(engine) + displayRebuildEntry + sizeof(jump);
+    const auto delta = reinterpret_cast<std::uintptr_t>(&RebuildGameDisplay) - mwDisplayRebuildContinuation;
+    std::memcpy(jump + 1,&delta,sizeof(delta));
+    return WriteGameBytes(displayRebuildEntry,jump,sizeof(jump));
+}
+
 HRESULT WINAPI ResetDisplay(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* parameters) {
     // Keep the runtime/overlay Reset chain intact when called from the four
     // settings and device-loss paths in the retail engine.
     const auto reset = reinterpret_cast<DeviceReset>((*reinterpret_cast<void***>(device))[16]);
     if (device != trackedDevice || !parameters) return reset(device,parameters);
-    if (displayHost.Applying()) return D3DERR_DEVICELOST;
+    if (GetCurrentThreadId() != displayDeviceThread || resettingDevice ||
+        displayHost.Applying()) return D3DERR_DEVICELOST;
+    // D3D9 and SetWindowPos both dispatch window messages synchronously.
+    DisplayOperation operation(resettingDevice);
     if (nativePassesActive && !restoreOriginalOnReset)
         nativeFrames.BeforeSceneReset(unlimited_display::ForMode(*parameters,requestedWindowMode));
     else
@@ -1205,6 +1393,9 @@ void __cdecl ShutdownGameDisplay() {
     nativeMoviePass.Reset();
     nativeShadowPass.Reset();
     trackedDevice=nullptr;
+    displayDeviceThread=0;
+    displayResetDeferred=false;
+    presentationSuspended=false;
     nativePassesActive=false;
     if (adapter) { adapter->Release(); adapter=nullptr; }
     if (LogFile log; log.file) std::fputs("Frame presentation: released before game window and device shutdown\n",log.file);
@@ -1226,26 +1417,43 @@ bool InstallGameDisplayReset() {
     constexpr std::uintptr_t releaseSite=0x266551;
     constexpr std::uint8_t stockRelease[]={0xe8,0x2a,0x95,0x07,0x00};
     if (!RedirectCall(releaseSite,0x2dfa80,reinterpret_cast<std::uintptr_t>(&ShutdownGameDisplay))) return false;
-    for (std::size_t i=0; i<std::size(sites); ++i) {
+    std::size_t i=0;
+    for (; i<std::size(sites); ++i) {
         const auto site = sites[i].offset;
         std::uint8_t call[] = {0x50,0xe8,0,0,0,0,0x90,0x90,0x90};
         const auto delta = reinterpret_cast<std::uintptr_t>(&ResetGameDisplay) -
                            (reinterpret_cast<std::uintptr_t>(engine)+site+6);
         std::memcpy(call+2,&delta,sizeof(delta));
-        if (WriteGameBytes(site,call,sizeof(call))) continue;
-        while (i) {
-            --i;
-            expected[7] = sites[i].method;
-            WriteGameBytes(sites[i].offset,expected,sizeof(expected));
-        }
-        WriteGameBytes(releaseSite,stockRelease,sizeof(stockRelease));
-        return false;
+        if (!WriteGameBytes(site,call,sizeof(call))) break;
     }
-    return true;
+    if (i==std::size(sites) && InstallDisplayRebuildGuard()) return true;
+    while (i) {
+        --i;
+        expected[7] = sites[i].method;
+        WriteGameBytes(sites[i].offset,expected,sizeof(expected));
+    }
+    WriteGameBytes(releaseSite,stockRelease,sizeof(stockRelease));
+    return false;
 }
 
 HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
     UnlimitedRumble::Service();
+    if (device == trackedDevice && (rebuildingDisplay || resettingDevice || displayHost.Applying()))
+        return D3DERR_DEVICELOST;
+    if (displayResetInstalled && device == trackedDevice && !DisplayWindowReady(DisplayWindow())) {
+        // Let the stock loop service messages without submitting work to
+        // the hidden swapchain. An interop swapchain can also own fullscreen.
+        if (!presentationSuspended) {
+            presentationSuspended = true;
+            DisplayOperation operation(resettingDevice);
+            nativeFrames.Reset();
+            nativeMoviePass.Invalidate();
+            nativeShadowPass.Reset();
+            if (LogFile log; log.file) std::fputs("Frame presentation: suspended for window transition\n", log.file);
+        }
+        Sleep(8);
+        return D3DERR_DEVICELOST;
+    }
     PaceFrame();
     LARGE_INTEGER begin{}, end{};
     if (frameStatistics) QueryPerformanceCounter(&begin);
@@ -1278,7 +1486,13 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
         if (LogFile log; log.file)
             std::fprintf(log.file,"Frame presentation: active_api=%u fullscreen=%u mode=%s\n",nativePassesAtStartup,!requestedDisplay.Windowed,nativeFrames.PresentationMode());
     }
-    if (SUCCEEDED(result)) unlimited_textures::ServiceDemand(device);
+    if (SUCCEEDED(result)) {
+        if (presentationSuspended) {
+            presentationSuspended = false;
+            if (LogFile log; log.file) std::fputs("Frame presentation: resumed after window transition\n", log.file);
+        }
+        unlimited_textures::ServiceDemand(device);
+    }
     if (frameStatistics) QueryPerformanceCounter(&end);
     if (FAILED(result)) {
         if (nativePassesActive && result == D3DERR_DEVICELOST) {
@@ -1290,10 +1504,11 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
     if (frequency.QuadPart <= 0) return result;
     const int quality = GameValue<int>(shadowSetting);
     const int reflection = GameValue<int>(0x5017b8);
-    if (windowModePending && !displayHost.Applying()) {
-        windowModePending=false;
-        restoreOriginalOnReset=false;
-        GameValue<std::uint8_t>(0x582c39)=1;
+    if (windowModePending || displayResetDeferred) {
+        if (windowModePending) restoreOriginalOnReset = false;
+        windowModePending = false;
+        displayResetDeferred = false;
+        GameValue<std::uint8_t>(0x582c39) = 1;
     }
     if ((shadowHookInstalled && lastShadowSetting != -1 && quality != lastShadowSetting) ||
         (reflectionQualityInstalled && lastReflectionQuality != -1 && reflection != lastReflectionQuality)) {
@@ -1302,6 +1517,7 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
         GameValue<std::uint8_t>(0x582c39) = 1;
     }
     lastShadowSetting = quality;
+    if (quality <= 0) allocatedShadowSize = 0;
     lastReflectionQuality = reflection;
     if (!frameStatistics) return result;
     DWORD foreground = 0;
@@ -1440,6 +1656,9 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
     if (!gameTarget) { *parameters=publicTarget; return result; }
     RecordDisplayMode(*device,*parameters,requested);
     trackedDevice = *device;
+    displayDeviceThread = GetCurrentThreadId();
+    displayResetDeferred = false;
+    presentationSuspended = false;
     gameFocusWindow = window;
     unlimited_split_screen::SetGameWindow(window);
     nativePassesActive = nativePassesAtStartup != 9 && scene_hud::SupportsDevice(*device);
@@ -1535,7 +1754,7 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     const bool frontendServices = InstallResponsiveSongNotice(aspectHookInstalled);
     const bool responsiveSongNotice = aspectHookInstalled && frontendServices;
     const bool optionLayout = InstallResponsiveOptionLayout();
-    const bool moviePresentation = InstallMoviePresentation();
+    const bool moviePresentation = InstallMoviePresentation(unlimited_console::rendererBase);
     const bool shadowNative = nativePassFactorySelected && nativePassesAtStartup == 12 && InstallNativeShadowList();
     if (GetEnvironmentVariableW(L"NFSMW_PACE60", mode, 8) == 1 && mode[0] == L'1') frameLimitIndex = 2;
     const DWORD timingMode = GetEnvironmentVariableW(L"NFSMW_TIMING", mode, 8);
@@ -1547,8 +1766,14 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     InstallVideoNavigation();
     blurIntensityInstalled = InstallMotionBlurIntensity();
     const bool eaTraxRotation = InstallEATraxDefaults();
-    shadowHookInstalled = InstallShadowAllocation();
+    shadowHookInstalled = InstallShadowAllocation(unlimited_console::rendererBase != 0);
+    const bool shadowMenu = shadowHookInstalled && InstallShadowQualityMenu();
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Shadow menu: %s\n", shadowMenu ? "extended" : "original");
     const bool shadowContinuity = InstallShadowContinuity();
+    if (shadowHookInstalled && unlimited_console::SkipUnusedWorldShadowSurface()) {
+        if (LogFile log; log.file) std::fprintf(log.file, "World shadow resources: unused auxiliary depth surface skipped\n");
+    }
     const bool reflectionInstalled = !LowThreadBudget() && InstallReflectionRefresh();
     reflectionQualityInstalled = InstallVehicleReflectionQuality();
     const bool adaptiveMirror = InstallAdaptiveRearviewMirror();

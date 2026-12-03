@@ -7,8 +7,8 @@ Run the commands from the repository root.
 ## Runtime-only development build
 
 ```powershell
-./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/v1.1.0-beta.1
-Get-FileHash ./dist/v1.1.0-beta.1/NFSMW-Unlimited-Runtime-Setup.exe -Algorithm SHA256
+./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/v1.1.0-beta.2
+Get-FileHash ./dist/v1.1.0-beta.2/NFSMW-Unlimited-Runtime-Setup.exe -Algorithm SHA256
 ```
 
 The installer includes the x86 runtime, controller helpers, XenonEffects and the replaceable DISCX decoder. FFmpeg is linked into the decoder. The matching source archive, adapter, build scripts and notices are included under `UnlimitedCommunity\Discx`. [Decoder implementation](../third-party/discx-codec/README.md)
@@ -28,10 +28,12 @@ The command outputs `NFSMW-Unlimited-Setup.exe`. Select compatible asset inputs 
 | Build argument | Input and output |
 | --- | --- |
 | `-TextureArchive` | Supplies the compatible 2.01 texture remaster as a 7z archive or an extracted directory. The output contains `GLOBAL/UnlimitedTextures.bin`. |
+| `-VerifiedTexturePack` | Uses the already compiled 2.01 `GLOBAL/UnlimitedTextures.bin` from a verified complete installation. Setup staging checks the exact SHA-256. Use in place of `-TextureArchive`. |
 | `-XboxComplexDirectory` | Supplies the extracted Complex Installation folder from Xbox 360 Stuff Pack 4.2. The output packages verified console resources and registers the supported rendering profiles. |
 | `-XboxGlobal` | Supplies the matching external Xbox 360 `GlobalB.lzc` so the build can embed compatible headlight flare and rain inputs. |
 | `-XboxAttribulator` | Supplies the x86 Windows Attribulator CLI or its managed DLL to build the optional console visual vaults. |
 | `-XboxDotnet` | Supplies an explicit x86 .NET host when using the managed CLI. |
+| `-XboxVaultDirectory` | Uses `ATTRIBUTE360.BIN` and `ATTRIBX36ALT.BIN` from the `GLOBAL` directory of a verified Unlimited installation. The build checks both SHA-256 hashes. Use in place of `-XboxAttribulator` and `-XboxDotnet`. |
 
 ```powershell
 $consoleInputs = @{

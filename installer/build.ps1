@@ -10,25 +10,38 @@ param(
     [string]$XboxDotnet,
     [switch]$ConsoleUpdateOnly,
     [switch]$RuntimeOnly,
-    [switch]$Compact
+    [switch]$Compact,
+    [string]$XboxVaultDirectory,
+    [string]$VerifiedTexturePack
 )
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
-if ($Compact -and (-not $XboxComplexDirectory -or -not $XboxGlobal -or -not $XboxAttribulator -or
-                   $RuntimeOnly -or $ConsoleUpdateOnly -or $TextureArchive)) {
-    throw 'Compact setup requires the console inputs (XboxComplexDirectory, XboxGlobal, XboxAttribulator) and excludes TextureArchive, RuntimeOnly, and ConsoleUpdateOnly.'
+$includeConsoleVault = $XboxAttribulator -or $XboxVaultDirectory
+$includeRemaster = $TextureArchive -or $VerifiedTexturePack
+if ($Compact -and (-not $XboxComplexDirectory -or -not $XboxGlobal -or -not $includeConsoleVault -or
+                   $RuntimeOnly -or $ConsoleUpdateOnly -or $includeRemaster)) {
+    throw 'Compact setup requires XboxComplexDirectory, XboxGlobal, and either XboxAttribulator or XboxVaultDirectory. It excludes the 8K remaster, RuntimeOnly, and ConsoleUpdateOnly.'
 }
 if ($RuntimeOnly -and $HudGameDirectory) {
     throw 'Use either -RuntimeOnly or -HudGameDirectory.'
 }
-if ($XboxAttribulator -and -not $XboxComplexDirectory) {
-    throw 'Supply -XboxComplexDirectory when building the console attribute vault.'
+if ($includeConsoleVault -and -not $XboxComplexDirectory) {
+    throw 'Supply -XboxComplexDirectory when including the console attribute vault.'
+}
+if ($XboxAttribulator -and $XboxVaultDirectory) {
+    throw 'Use either -XboxAttribulator or -XboxVaultDirectory.'
 }
 if ($XboxDotnet -and -not $XboxAttribulator) {
     throw 'Supply -XboxAttribulator when using a portable x86 .NET host.'
 }
-if ($ConsoleUpdateOnly -and (-not $XboxComplexDirectory -or $RuntimeOnly -or $TextureArchive)) {
+if ($TextureArchive -and $VerifiedTexturePack) {
+    throw 'Use either -TextureArchive or -VerifiedTexturePack.'
+}
+if ($VerifiedTexturePack -and $RuntimeOnly) {
+    throw 'The verified 8K pack is for the complete installer.'
+}
+if ($ConsoleUpdateOnly -and (-not $XboxComplexDirectory -or $RuntimeOnly -or $includeRemaster)) {
     throw 'The console update requires -XboxComplexDirectory and an existing Unlimited installation.'
 }
 if (-not $RuntimeOnly -and -not $HudGameDirectory) {
@@ -109,10 +122,19 @@ try {
         [IO.File]::WriteAllLines($include, [string[]]$entries, [Text.UTF8Encoding]::new($true))
         $defines += "/DEmbeddedHudPayload=$include"
     }
-    if ($TextureArchive) {
-        $textureSource = (Resolve-Path -LiteralPath $TextureArchive).Path
-        & py.exe -3 (Join-Path $PSScriptRoot 'compile_textures.py') $textureSource (Join-Path $stage 'UnlimitedTextures.bin')
-        if ($LASTEXITCODE) { throw "Texture compilation failed ($LASTEXITCODE)" }
+    if ($includeRemaster) {
+        $textureTarget = Join-Path $stage 'UnlimitedTextures.bin'
+        if ($VerifiedTexturePack) {
+            $expected = 'F157F5AFA932976822B7C77D6296B90CC9ECA0EC9AD1B270E193FDB30B16A194'
+            Copy-Item -LiteralPath $VerifiedTexturePack -Destination $textureTarget
+            if ((Get-FileHash -LiteralPath $textureTarget).Hash -ne $expected) {
+                throw 'The staged 8K texture pack does not match the verified v2.01 payload.'
+            }
+        } else {
+            $textureSource = (Resolve-Path -LiteralPath $TextureArchive).Path
+            & py.exe -3 (Join-Path $PSScriptRoot 'compile_textures.py') $textureSource $textureTarget
+            if ($LASTEXITCODE) { throw "Texture compilation failed ($LASTEXITCODE)" }
+        }
         $defines += '/DEmbeddedTextures'
     }
     if ($XboxComplexDirectory) {
@@ -144,9 +166,13 @@ try {
             $defines += '/DEmbeddedConsoleTrack'
         }
         $defines += '/DEmbeddedConsolePlatforms'
-        if ($XboxAttribulator) {
-            $vaultArgs = @('--attribulator', $XboxAttribulator)
-            if ($XboxDotnet) { $vaultArgs += @('--dotnet', $XboxDotnet) }
+        if ($includeConsoleVault) {
+            $vaultArgs = if ($XboxVaultDirectory) {
+                @('--verified-vault-directory', $XboxVaultDirectory)
+            } else {
+                @('--attribulator', $XboxAttribulator)
+                if ($XboxDotnet) { '--dotnet'; $XboxDotnet }
+            }
             & py.exe -3 (Join-Path $PSScriptRoot 'stage_console_vault.py') $console (Join-Path $gameData 'GLOBAL') (Join-Path $stage 'ATTRIBUTE360.BIN') --alternative-output (Join-Path $stage 'ATTRIBX36ALT.BIN') @vaultArgs
             if ($LASTEXITCODE) { throw "Console vault staging failed ($LASTEXITCODE)" }
             $defines += '/DEmbeddedConsoleVault'

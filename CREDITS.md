@@ -17,6 +17,7 @@
 | --- | --- |
 | Abdullah374 | Split-screen restoration and four-player engine hooks. See the [upstream v2.4.1 source](https://github.com/Abdullah374/NFS_MW_SplitScreenMOD/tree/v2.4.1) and [bundled MIT notice](third-party/split-screen/LICENSE). |
 | Xbox 360 Stuff Pack 4.2 team | Authored rendering component, shaders, resources and scripts used by the console integration. The package credits Toru the Red Fox, xanvier / xan1242, elaymm4, Aero_, TMCharly and osdever. See the package's full readme and [upstream project page](https://nfsmods.xyz/mod/1200). |
+| Zyphir and Aven | Xbox 360 cutscene conversion used as an optional local input. Unlimited prepares the VP6 container and pairs it with the audio from the installed PC language. [Upstream project](https://nfsmods.xyz/mod/2518) |
 | Lovro Pleše (xan1242) | XenonEffects 1.02 supplies sparks and air trails. See the [upstream project](https://github.com/xan1242/NFSMW_XenonEffects) and [bundled MIT notice](third-party/xenon/LICENSE). |
 | LunicAura106 | Upscaled HUD provides the basis for the HD interface assets. See [NFSMW: Upscaled HUD](https://nfsmods.xyz/mod/1096). |
 | CaptainTany and the 8K Remade Textures team | 8K Remade Textures V2 supplies the optional remaster used by the full edition. See the [team's project update](https://www.reddit.com/r/needforspeed/comments/1xsyjy4/update_on_8k_textures_for_nfs_mw_2005/). |

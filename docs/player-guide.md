@@ -6,17 +6,17 @@ Unlimited is a community patch for the original Windows PC 1.3 release of Need f
 
 | Situation | Download |
 | --- | --- |
-| You want one installer with the HD interface, DISCX, split screen and Xbox 360 graphics | [Compact installer (501.7 MB)](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Compact-Setup.exe) |
-| You want the most complete edition, with the 8K texture remaster and Xbox 360 soundtrack | [Full installer (2.7 GB) on Google Drive](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?usp=sharing) |
-| Your Unlimited installation already has the Xbox 360 texture bank | [Console update (255 MB) on Google Drive](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?usp=sharing) |
-| You want the Google Drive links and instructions in another language | [Download guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Download-Guide.zip) |
+| You want one installer with the HD interface, DISCX, split screen and Xbox 360 graphics | [Compact installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Compact-Setup.exe) |
+| You want the most complete edition, with the 8K texture remaster and Xbox 360 soundtrack | [Full installer on Google Drive](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) |
+| Your Unlimited installation already has the Xbox 360 texture bank | [Console update on Google Drive](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) |
+| You want the Google Drive links and instructions in another language | [Download guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) |
 
 The compact installer includes the same console graphics integration and engine sounds as the complete edition. It omits the 8K remaster and Xbox 360 soundtrack. It keeps all seven texture quality choices and uses the installed texture data. The game's original PC soundtrack is used when a compatible console soundtrack bank is unavailable.
 
 ## Install or update
 
 1. Close Most Wanted. Copy `Documents\NFS Most Wanted` and, if present, `Documents\Unlimited Save Recovery` somewhere safe.
-2. Download one installer. To verify the compact installer, run `Get-FileHash .\NFSMW-Unlimited-Compact-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/SHA256SUMS.txt).
+2. Download one installer. To verify the compact installer, run `Get-FileHash .\NFSMW-Unlimited-Compact-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/SHA256SUMS.txt).
 3. Run Setup and select the folder containing the supported PC 1.3 `speed.exe`. If you downloaded the Drive guide ZIP, extract it and open the README for your language before downloading an installer.
 4. Launch the game. Select DirectX 9 and enable **Xbox 360 effects** in Video to use the console renderer. Restart after changing the render API, console effects, texture quality or audio output.
 
@@ -68,7 +68,7 @@ Composer=My Composer
 
 - In **Video → Advanced → Advanced effects → Textures**, choose **Very Low** (256 px), **Low** (512 px), **Medium** (1024 px), **High** (2048 px), **Very High** (4096 px), **Ultra** (8192 px), or **Original** (default), then restart. The pixel limits apply to the remaster in the full edition. The compact edition applies the same menu selections to the assets it has installed. Unlimited chooses smaller mip levels or uses the original resource when memory runs low. [Asset details](../xbox-360-integration.md)
 - Open **Options → Languages** to select an installed language and toggle subtitles. Confirm to reload the interface language in the current session. The patch saves subtitle preferences per language. Spoken cutscene audio comes from the installed movies.
-- The compact and full installers apply the verified HD interface offline. To import compatible 1920 × 1080 VP6 cutscenes, supply their folder to Setup or use `/HDMOVIES="C:\Games\HD Movies"`. Setup verifies the filenames, frame rates and packet structure before copying to `MOVIES_HD`. The cutscene loader can fall back to the original movie. [Cutscene requirements](../xbox-360-integration.md#full-hd-cutscenes)
+- The compact and full installers apply the verified HD interface offline. To import compatible 576p, 720p or 1080p VP6 cutscenes, supply their folder to Setup or use `/HDMOVIES="C:\Games\HD Movies"`. Setup verifies the filenames, frame rates and packet structure before copying to `MOVIES_HD`. The cutscene loader can fall back to the original movie. [Cutscene requirements](../xbox-360-integration.md#full-hd-cutscenes)
 - Controller vibration defaults to on when the driver exposes compatible motors. Set `Vibration=0` under `[Controller]` in `NFSMW-Unlimited.ini` to disable it. [Controller support](../third-party/controllers/README.md)
 
 ## Save recovery and problem reports

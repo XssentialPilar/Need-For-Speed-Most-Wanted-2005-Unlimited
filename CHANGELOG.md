@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.1.0-beta.2
+
+[Downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.2)
+
+### Graphics and display recovery
+
+- Added High at 2048, Very High at 3072, and Ultra at 4096 to the native shadow detail row. The allocation adapts to device capabilities and falls back to a supported size when necessary.
+- Preserved the PC shadow surface and the Xbox 360 renderer's two-column atlas. Verified Direct3D allocations and changing the setting through the in-game menu.
+- Deferred Direct3D 9 resets while a window is minimized or a display transition is already in progress. Rebuilt graphics resources after the device and window became available again.
+- Removed an unused auxiliary depth surface from the supported Xbox 360 renderer build. Comparable race runs stayed around 187 FPS.
+
+### Cutscenes and installation
+
+- Fixed movie framing and texture coordinates with the Xbox 360 renderer active.
+- Added a preparation tool for Xbox 360 NTSC VP6 video with the corresponding original PC audio. Accepted the validated NTSC frame cadence under localized PAL filenames.
+- Verified 69 localized replacements across 32 scenes. The renderer opened and drew the Spanish startup films in game. The VP6 files are a separate, optional import.
+- Updated the compact and full editions, the console update, the checksums, and the 12-language download guide.
+
 ## v1.1.0-beta.1
 
 This beta introduces native save recovery, Xbox 360 world effects in local split screen, and updates to the display and soundtrack controls. The release offers the compact all-in-one installer and a 12-language guide to the full installer and console update. [Downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.1)

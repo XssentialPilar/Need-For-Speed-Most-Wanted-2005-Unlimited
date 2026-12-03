@@ -60,10 +60,56 @@ bool HasXenonEffectSites() {
     return true;
 }
 
+IDirect3DVertexBuffer9** xenonVertexBuffer = nullptr;
+IDirect3DIndexBuffer9** xenonIndexBuffer = nullptr;
+
+void WINAPI ReleaseXenonBuffers() {
+    auto* vertex = *xenonVertexBuffer;
+    auto* index = *xenonIndexBuffer;
+    *xenonVertexBuffer = nullptr;
+    *xenonIndexBuffer = nullptr;
+    if (vertex) vertex->Release();
+    if (index) index->Release();
+}
+
+bool InstallXenonBufferRecovery(HMODULE module) {
+    constexpr char file[] = "UnlimitedCommunity\\NFSMW_XenonEffects.asi";
+    if (!unlimited_console::MatchConsoleAsset(file, 60416, 0x5b0f4cc4)) return false;
+    const auto base = reinterpret_cast<std::uintptr_t>(module);
+    constexpr std::uintptr_t releaseRva = 0x4640;
+    constexpr std::uintptr_t releaseSite = 0x2bd622;
+    constexpr std::uintptr_t vertexRva = 0xf868;
+    constexpr std::uintptr_t indexRva = 0xf86c;
+    // XenonEffects 1.02 releases these two COM objects but leaves their
+    // pointers set until the next successful reconstruction.
+    std::uint8_t expected[] = {
+        0x8b,0x0d,0,0,0,0,0x85,0xc9,0x74,0x06,0x8b,0x01,0x51,0xff,0x50,0x08,
+        0x8b,0x0d,0,0,0,0,0x85,0xc9,0x74,0x06,0x8b,0x01,0x51,0xff,0x50,0x08,0xc3
+    };
+    const auto vertex = base + vertexRva;
+    const auto index = base + indexRva;
+    std::memcpy(expected + 2, &vertex, sizeof(vertex));
+    std::memcpy(expected + 18, &index, sizeof(index));
+    if (std::memcmp(reinterpret_cast<const void*>(base + releaseRva), expected, sizeof(expected))) return false;
+    xenonVertexBuffer = reinterpret_cast<IDirect3DVertexBuffer9**>(vertex);
+    xenonIndexBuffer = reinterpret_cast<IDirect3DIndexBuffer9**>(index);
+    return RedirectCall(releaseSite, base + releaseRva - reinterpret_cast<std::uintptr_t>(engine),
+                        reinterpret_cast<std::uintptr_t>(&ReleaseXenonBuffers));
+}
+
+void LogXenonBufferRecovery(HMODULE module) {
+    const bool installed = InstallXenonBufferRecovery(module);
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "XenonEffects device recovery: %s\n", installed ? "verified" : "unmodified");
+}
+
 const char* LoadOptionalXenonEffects() {
     if (!settingsPath[0] ||
         GetPrivateProfileIntW(L"Graphics", L"XenonEffects", 0, settingsPath) != 1) return "off";
-    if (GetModuleHandleW(L"NFSMW_XenonEffects.asi")) return "already loaded";
+    if (auto module = GetModuleHandleW(L"NFSMW_XenonEffects.asi")) {
+        LogXenonBufferRecovery(module);
+        return "already loaded";
+    }
     if (!HasXenonEffectSites()) return "overlapping or unsupported hooks";
 
     wchar_t path[MAX_PATH]{};
@@ -82,8 +128,10 @@ const char* LoadOptionalXenonEffects() {
     constexpr wchar_t module[] = L"\\UnlimitedCommunity\\NFSMW_XenonEffects.asi";
     if (filename - path + std::size(module) > std::size(path)) return "module path too long";
     wcscpy(filename, module);
-    return LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
-               ? "enabled" : "module could not load";
+    const auto loaded = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!loaded) return "module could not load";
+    LogXenonBufferRecovery(loaded);
+    return "enabled";
 }
 
 } // namespace

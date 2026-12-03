@@ -2,21 +2,19 @@
 
 **Unlimited is an unofficial engine patch for Need for Speed: Most Wanted (2005), PC 1.3, developed by XssentialPilar.** It integrates compatible Xbox 360 and remaster assets into the PC game's own loading and rendering systems, extends local split screen, and adds DISCX, new display controls and protection against save corruption.
 
-[Gameplay trailer](#gameplay-trailer) · [Latest release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
+[In-game preview](#in-game-preview) · [Latest release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
 
-## Gameplay trailer
+## In-game preview
 
-[![Most Wanted Unlimited gameplay trailer with the Lancer Evolution VIII in Rockport](artwork/trailer-v7.jpg)](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Trailer-V7-Surround-7.1.mkv)
-
-[Download the gameplay trailer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Trailer-V7-Surround-7.1.mkv) · **1:30** · **60 FPS** · **MKV with FLAC 7.1 surround** · **455 MB**
-
-See the Xbox 360 effects, local split screen for two to four players, and DISCX in action. Music by Three Days Grace, “Animal I Have Become.”
+![Lancer Evolution VIII in Rockport](artwork/trailer-v7.jpg)
 
 ## What makes Unlimited different
 
 ### Native integration of external assets
 
 Unlimited converts compatible files from external packs into resources the PC game loads directly. Its build tools map textures to PC resource IDs, compile the Xbox 360 and optional 8K texture banks, prepare garage archives and lighting databases, and validate console audio for the game's sound banks. Unlimited adapts the upstream renderer's startup and shader lookup so the game can load it in-process on DirectX 9. The original packs serve as build inputs. Setup installs the converted resources, and players launch the game through the usual `speed.exe` and control the effects from the Video menu. [Xbox 360 integration and asset inventory](xbox-360-integration.md) · [Build pipeline](docs/build.md)
+
+The beta.2 graphics update adds native shadow settings at 2048, 3072 and 4096 pixels. The movie player can open validated Xbox 360 NTSC VP6 films at 30 FPS using the existing localized filename. Setup imports separately supplied films from a prepared folder. [Xbox 360 movie import](xbox-360-integration.md#full-hd-cutscenes)
 
 ### Local split screen
 
@@ -34,19 +32,19 @@ Unlimited fixes a crash during save error handling, improves texture streaming d
 
 ## Downloads and setup
 
-Current release **v1.1.0-beta.1**. Setup requires a supported PC 1.3 installation on Windows 7 SP1 or later with x86 application support.
+Current release **v1.1.0-beta.2**. Setup requires a supported PC 1.3 installation on Windows 7 SP1 or later with x86 application support.
 
 **Simple, all-in-one setup.** The compact and full editions each use a single installer. Select your existing PC 1.3 game folder and Setup checks the executable, installs the patch and game-ready assets for your edition, and supplies the default configuration on a fresh install. The original community archives and conversion tools are used when building from source. After Setup finishes, launch Most Wanted from your usual shortcut.
 
 | Download | Contents |
 | --- | --- |
-| [Compact installer · 501.7 MB](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Compact-Setup.exe) | Single installer with the patch, HD interface, local split screen, DISCX, Xbox 360 graphics and engine sounds. It keeps all seven texture settings and uses the available textures. The full edition supplies the 8K remaster and Xbox 360 soundtrack. |
-| [Full installer · 2.7 GB](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?usp=sharing) | Most complete edition. Includes everything in the compact edition plus the 8K remaster and Xbox 360 soundtrack. |
-| [Console update · 255 MB](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?usp=sharing) | Updates an existing Unlimited installation that already has the Xbox 360 texture bank. |
-| [Download guide ZIP · 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/NFSMW-Unlimited-Download-Guide.zip) | Google Drive link and instructions for choosing and running the installers. |
+| [Compact installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Compact-Setup.exe) | Single installer with the patch, HD interface, local split screen, DISCX, Xbox 360 graphics and engine sounds. It keeps all seven texture settings and uses the available textures. The full edition supplies the 8K remaster and Xbox 360 soundtrack. |
+| [Full installer](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) | Most complete edition. Includes everything in the compact edition plus the 8K remaster and Xbox 360 soundtrack. |
+| [Console update](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) | Updates an existing Unlimited installation that already has the Xbox 360 texture bank. |
+| [Download guide ZIP · 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Google Drive link and instructions for choosing and running the installers. |
 
 1. Close the game and back up your saved profiles.
-2. Download the installer for your installation. Verify GitHub downloads against [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.1/SHA256SUMS.txt).
+2. Download the installer for your installation. Verify GitHub downloads against [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/SHA256SUMS.txt).
 3. Run Setup and select the folder containing the supported PC 1.3 `speed.exe`. Launch the game from your usual shortcut.
 4. For the Xbox 360 world shaders, select **DirectX 9**, turn on **Xbox 360 effects** in the Video menu and restart.
 

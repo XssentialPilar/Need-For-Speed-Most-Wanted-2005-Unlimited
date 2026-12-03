@@ -81,4 +81,8 @@ XenonEffects comes from the author's `NFSMW_XenonEffects.zip` release, with SHA-
 
 ## Full HD cutscenes
 
-Unlimited looks for 1920 × 1080 EA VP6 replacements in the game's `MOVIES_HD` folder. Each video must use the filename the game requests for that language and a compatible frame rate. The loader validates the stream before opening it and falls back to the installed cutscene if the replacement is missing or fails validation. Full HD cutscenes are supplied separately.
+Unlimited looks for 1024 × 576, 1280 × 720 and 1920 × 1080 EA VP6 replacements in the game's `MOVIES_HD` folder. Each video must use the filename the game requests for that language and a compatible frame rate. The loader validates the stream before opening it and falls back to the installed cutscene if the replacement is missing or fails validation. The PC player uses the fitted video frame and the real texture dimensions on both the PC and World360 renderers.
+
+The Xbox 360 NTSC set contains 32 scenes at 30 fps, including 28 at 720p and four tutorials at 576p. Use `installer/stage_ntsc_movies.py` with the extracted NTSC folder, the game's original `MOVIES` folder and an empty staging folder. It checks the source video and multiplexes it with the corresponding original PC audio packets. Video, audio, and the local filename retain the identity of their respective sources. A PAL filename can play a validated NTSC replacement at the frame rate declared in its VP6 header.
+
+Use `installer/stage_console_movies.py` to normalize a compatible pack that already carries the desired audio. Supply the generated folder to Setup. Source films are supplied separately.

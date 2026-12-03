@@ -8,8 +8,8 @@
 [Setup]
 AppId=NFSMW-Unlimited
 AppName=Need for Speed Most Wanted 2005 Unlimited
-AppVersion=1.1.0-beta.1
-AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.1
+AppVersion=1.1.0-beta.2
+AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.2
 VersionInfoVersion=1.1.0.1
 AppPublisher=XssentialPilar
 AppPublisherURL=https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited

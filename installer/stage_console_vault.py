@@ -125,14 +125,28 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("stock_global", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--attribulator", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--attribulator", type=Path)
+    source.add_argument("--verified-vault-directory", type=Path)
     parser.add_argument("--dotnet", type=Path)
     parser.add_argument("--alternative-output", type=Path)
     args = parser.parse_args()
+    if args.dotnet and not args.attribulator:
+        parser.error("--dotnet requires --attribulator")
 
     for name, checksum in RETAIL.items():
         checked_bytes(args.stock_global / name, checksum)
     commands = compile_commands(args.package)
+    if args.verified_vault_directory:
+        directory = args.verified_vault_directory
+        main = checked_bytes(directory / "ATTRIBUTE360.BIN", EXPECTED_VAULT)
+        if args.alternative_output:
+            alternative = checked_bytes(directory / "ATTRIBX36ALT.BIN", EXPECTED_ALTERNATIVE_VAULT)
+            args.alternative_output.write_bytes(alternative)
+        args.output.write_bytes(main)
+        print("Console visual vaults: reused canonical PC data after SHA-256 verification")
+        return
+
     command = [str(args.attribulator.resolve())]
     if args.dotnet:
         command.insert(0, str(args.dotnet.resolve()))
