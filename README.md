@@ -40,11 +40,11 @@ Current release **v1.1.0-beta.2**. Setup requires a supported PC 1.3 installatio
 | --- | --- |
 | [Compact installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Compact-Setup.exe) | Single installer with the patch, HD interface, local split screen, DISCX, Xbox 360 graphics and engine sounds. It keeps all seven texture settings and uses the available textures. The full edition supplies the 8K remaster and Xbox 360 soundtrack. |
 | [Full installer](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) | Most complete edition. Includes everything in the compact edition plus the 8K remaster and Xbox 360 soundtrack. |
-| [Console update](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) | Updates an existing Unlimited installation that already has the Xbox 360 texture bank. |
+| [Console update](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Console-Update.exe) | Updates an existing Unlimited installation that already has the Xbox 360 texture bank. |
 | [Download guide ZIP · 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Google Drive link and instructions for choosing and running the installers. |
 
 1. Close the game and back up your saved profiles.
-2. Download the installer for your installation. Verify GitHub downloads against [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/SHA256SUMS.txt).
+2. Download the installer for your installation. Verify the installers against [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/SHA256SUMS.txt).
 3. Run Setup and select the folder containing the supported PC 1.3 `speed.exe`. Launch the game from your usual shortcut.
 4. For the Xbox 360 world shaders, select **DirectX 9**, turn on **Xbox 360 effects** in the Video menu and restart.
 

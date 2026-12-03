@@ -13,3 +13,7 @@ The reference NTSC set contains 32 scenes at 30 FPS. Across the installed PC edi
 ## Resource use
 
 A same-scene comparison used the Xbox 360 renderer and Ultra shadows. The two comparable warm runs measured 187.27 FPS with the old allocation and 187.28 FPS after removing the unused auxiliary depth surface. The optimization reduces the set of requested graphics resources. The comparison found no sustained FPS gain.
+
+## Installers
+
+Clean Compact and Full installs into isolated PC 1.3 fixtures verified the HD asset manifest, original file backups, Xbox 360 runtime, and two Spanish NTSC cutscene imports. The Full installation also confirmed the 8K bank digest and the presence of the Xbox 360 music bank. A Console Update run preserved the existing configuration, executable, texture bank and imported films. Release binaries report product version `1.1.0-beta.2` and Windows file version `1.1.0.2`.
