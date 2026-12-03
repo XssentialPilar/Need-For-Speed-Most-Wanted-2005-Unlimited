@@ -4,10 +4,6 @@
 
 [In-game preview](#in-game-preview) · [Latest release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
 
-## In-game preview
-
-![Lancer Evolution VIII in Rockport](artwork/trailer-v7.jpg)
-
 ## What makes Unlimited different
 
 ### Native integration of external assets
