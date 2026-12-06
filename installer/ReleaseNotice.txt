@@ -1,9 +1,9 @@
-﻿Most Wanted Unlimited 1.1.0-beta.3
+﻿Most Wanted Unlimited 1.1.0-beta.4
+
+English
+
+Very Hard in Quick Race is experimental. Rival selection, upgrades and AI behavior can vary by car and event. This difficulty is still being tuned and its balance may change.
 
 Español
 
 «Muy difícil» en Carrera rápida es experimental. La selección de rivales, su preparación y el comportamiento de su IA pueden variar según el coche y el evento. El modo está en ajuste y su equilibrio puede cambiar.
-
-English
-
-Very Hard in Quick Race is experimental. Rival selection, upgrades and AI behaviour can vary by car and event. This difficulty is still being tuned and its balance may change.

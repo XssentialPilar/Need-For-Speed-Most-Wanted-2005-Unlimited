@@ -21,6 +21,7 @@
 | Lovro Pleše (xan1242) | XenonEffects 1.02 supplies sparks and air trails. See the [upstream project](https://github.com/xan1242/NFSMW_XenonEffects) and [bundled MIT notice](third-party/xenon/LICENSE). |
 | LunicAura106 | Upscaled HUD provides the basis for the HD interface assets. See [NFSMW: Upscaled HUD](https://nfsmods.xyz/mod/1096). |
 | CaptainTany and the 8K Remade Textures team | 8K Remade Textures V2 supplies the optional remaster used by the full edition. See the [team's project update](https://www.reddit.com/r/needforspeed/comments/1xsyjy4/update_on_8k_textures_for_nfs_mw_2005/). |
+| Heico | HRTC provides vehicle texture inputs for the local vehicle remaster. Unlimited combines compatible replacements with stock resource IDs. [Original project](https://nfsmods.xyz/user/465) |
 | Aero_ | NFS HD Reflections is a technical reference for rearview and cubemap effects. See [NFS HD Reflections](https://github.com/AeroWidescreen/NFSHDReflections). |
 | R-033 and NFSTools | TexWizard supplies the upstream texture mapping used by the conversion pipeline. Attribulator is a build tool for the optional visual vaults. See [TexWizard](https://github.com/R-033/texwizard) and [Attribulator](https://github.com/NFSTools/Attribulator). |
 | FFmpeg contributors | FFmpeg 6.1.6 powers the DISCX audio decoder. FFmpeg 8.1.4 supplies the x86 HEVC cinematic libraries. See the [DISCX source bundle](third-party/discx-codec/README.md) and the [HEVC build recipe](renderer-lab/build_hevc_codec.sh). |

@@ -14,6 +14,7 @@ param(
     [string]$XboxVaultDirectory,
     [string]$VerifiedTexturePack,
     [string]$NtscMovieBundle,
+    [string]$VehicleBundle,
     [string]$VerifiedRuntime,
     [string]$VerifiedRuntimeSha256,
     [string]$DiscxPayload,
@@ -54,6 +55,9 @@ if ($ConsoleUpdateOnly -and (-not $XboxComplexDirectory -or $RuntimeOnly -or $in
 if ($NtscMovieBundle -and ($Compact -or $RuntimeOnly -or $ConsoleUpdateOnly -or
     -not $includeRemaster -or -not $XboxComplexDirectory)) {
     throw '-NtscMovieBundle requires the full setup with the console pack and 8K remaster.'
+}
+if ($VehicleBundle -and -not $NtscMovieBundle) {
+    throw '-VehicleBundle requires the Full Edition with disk spanning enabled.'
 }
 if (-not $RuntimeOnly -and -not $HudGameDirectory) {
     $HudGameDirectory = Join-Path $project 'Juego'
@@ -220,6 +224,35 @@ try {
         [IO.File]::WriteAllLines($movieInclude, [string[]]$movieEntries, [Text.UTF8Encoding]::new($true))
         $defines += "/DEmbeddedNtscMovies=$movieInclude"
         Write-Output "Verified NTSC cutscenes: $($movieEntries.Count)"
+    }
+    if ($VehicleBundle) {
+        $bundle = (Resolve-Path -LiteralPath $VehicleBundle).Path
+        $vehicles = @(Get-Content -LiteralPath (Join-Path $bundle 'manifest.json') -Raw | ConvertFrom-Json)
+        if ($vehicles.Count -eq 0) { throw 'The vehicle payload is empty.' }
+        $vehiclePaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $vehicleChecks = [System.Collections.Generic.List[string]]::new()
+        $vehicleEntries = foreach ($vehicle in $vehicles) {
+            if ($vehicle.path -notmatch '^CARS/(?:[A-Z0-9_]+/(?:GEOMETRY|TEXTURES|VINYLS)|TEXTURES)\.BIN$' -or
+                $vehicle.original -notmatch '^[0-9a-f]{64}$' -or $vehicle.sha256 -notmatch '^[0-9a-f]{64}$' -or
+                -not $vehiclePaths.Add($vehicle.path)) {
+                throw "Invalid or duplicate vehicle archive: $($vehicle.path)"
+            }
+            if ((Get-FileHash -LiteralPath (Join-Path $sourceRoot $vehicle.path)).Hash -ne $vehicle.original) {
+                throw "Vehicle archive does not match the stock game: $($vehicle.path)"
+            }
+            $archive = Join-Path $bundle $vehicle.path
+            if ((Get-FileHash -LiteralPath $archive).Hash -ne $vehicle.sha256) {
+                throw "Vehicle archive checksum mismatch: $($vehicle.path)"
+            }
+            $relative = $vehicle.path.Replace('/', '\')
+            'Source: "{0}"; DestDir: "{{app}}\{1}"; Flags: ignoreversion nocompression; Check: NeedsVehicleArchive({2}); BeforeInstall: BackupVehicleArchive({2})' -f $archive, (Split-Path -Parent $relative), $vehicleChecks.Count
+            $vehicleChecks.Add(('{0}|{1}|{2}' -f $relative, $vehicle.original, $vehicle.sha256))
+        }
+        $vehicleInclude = Join-Path $stage 'EmbeddedVehicleArchives.iss'
+        [IO.File]::WriteAllLines($vehicleInclude, [string[]]$vehicleEntries, [Text.UTF8Encoding]::new($true))
+        [IO.File]::WriteAllLines((Join-Path $stage 'vehicle-archives.txt'), $vehicleChecks, [Text.Encoding]::ASCII)
+        $defines += "/DEmbeddedVehicleArchives=$vehicleInclude"
+        Write-Output "Verified vehicle archives: $($vehicleChecks.Count)"
     }
     if ($includeRemaster) {
         $textureTarget = Join-Path $stage 'UnlimitedTextures.bin'

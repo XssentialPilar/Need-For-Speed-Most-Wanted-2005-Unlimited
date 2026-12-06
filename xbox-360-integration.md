@@ -29,6 +29,8 @@ The **Complex Installation** package from the Xbox 360 Stuff Pack team supplies 
 
 ### World shaders on DirectX 9
 
+Beta.4 applies Bloom and Lens Flare to the primary camera before the rearview and HUD passes. With custom Bloom enabled, the Xbox 360 renderer's glare contribution is reduced to retain scene detail. The custom options are independent. Tunnel fluorescents use the verified track fixture geometry, while vehicle and solar effects follow the light data reported by the game. [Camera optics and verification](renderer-lab/README.md#direct3d-9-camera-optics)
+
 Select **DirectX 9** and enable **Xbox 360 effects** in the video settings, then restart the game. The build stages the upstream 4.2 rendering component as `World360.dll`, with its shader lookup and startup entry adapted for Unlimited. The upstream renderer supplies the scene techniques and material inputs for car paint, reflective roads and windows, foliage, water, sky and exposure. Unlimited initializes the component, selects the appropriate shader set and coordinates the per-player world and HUD passes.
 
 To choose an effect set, set `X360WorldShaders` under `[Graphics]` in `NFSMW-Unlimited.ini` and restart.

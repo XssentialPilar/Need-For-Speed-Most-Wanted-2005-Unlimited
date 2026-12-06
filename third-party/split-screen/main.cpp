@@ -1808,6 +1808,8 @@ void unlimited_split_screen::SetPostPreferences(int filters, int motionBlur) {
 
 bool unlimited_split_screen::DrawingPlayerPane() { return g_drawingPlayerPane; }
 
+unsigned unlimited_split_screen::CameraSlot() { return g_pass ? static_cast<unsigned>(g_passSlot) + 1 : 0; }
+
 bool unlimited_split_screen::RaceActive() {
     return installed && SplitRaceSetup() && *G::pSimUserMode == 1 && *G::pGameFlowState == 6;
 }

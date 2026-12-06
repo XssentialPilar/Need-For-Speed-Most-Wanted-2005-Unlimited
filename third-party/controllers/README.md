@@ -19,4 +19,6 @@ Windows needs to recognize the controller. An original DualShock 3 requires a co
 
 ## Verification
 
+Beta.4 carries these controller files in Compact, Full and Console Update. The installer tests compare the shipped glyph pack and Win32 bridge DLLs against the local release inputs. Hardware-specific behavior still depends on the controller and driver. [Beta.4 verification](../../docs/verification-1.1.0-beta.4.md)
+
 Beta.3 fixes a crash when starting a race with a controller connected. Testing checked the title screen, main menu, live switching between keyboard and virtual Xbox and PlayStation input, and reassignment in both binding columns. Separate input and vibration tests exercised steering, triggers, disconnection, reconnection, and motor feedback through the bundled bridge. Use the physical-device diagnostic to verify what a particular controller and Windows driver expose. [Physical controller diagnostic](../../controller-lab/README.md) · [Beta.3 verification](../../docs/verification-1.1.0-beta.3.md)

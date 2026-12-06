@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.0-beta.4
+
+- Added independent Bloom and Lens Flare controls in Video. Bloom retains an intense local halo and limits spill across broad bright regions.
+- Lens Flare responds to visible sources with distinct treatments for sun, car lights and tunnel fixtures. Light distance, orientation and occlusion affect the result.
+- Improved vehicle contact shadows and graphics startup handling. Remastered cutscenes use the flat 2D pass.
+- Compact and Console Update share the beta.4 runtime and retain the Xbox and PlayStation prompt fixes, the animated title gallery and the Spanish 4K HEVC opening.
+- Full local builds can embed the 209-file native vehicle remaster alongside the 8K texture bank, Xbox 360 soundtrack and 69 localized NTSC cutscenes.
+- Very Hard in Quick Race remains experimental. [Release notes](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4) · [Verification](docs/verification-1.1.0-beta.4.md)
+
 ## v1.1.0-beta.3
 
 [Compact release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.3)

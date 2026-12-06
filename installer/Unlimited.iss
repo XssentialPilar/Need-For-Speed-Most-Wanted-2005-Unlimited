@@ -8,9 +8,9 @@
 [Setup]
 AppId=NFSMW-Unlimited
 AppName=Need for Speed Most Wanted 2005 Unlimited
-AppVersion=1.1.0-beta.3
-AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.3
-VersionInfoVersion=1.1.0.3
+AppVersion=1.1.0-beta.4
+AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.4
+VersionInfoVersion=1.1.0.4
 AppPublisher=XssentialPilar
 AppPublisherURL=https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited
 MinVersion=6.1sp1
@@ -124,6 +124,10 @@ Source: "{#BuildPayload}\ATTRIBX36ALT.BIN"; DestDir: "{app}\GLOBAL"; Flags: igno
 #ifdef EmbeddedNtscMovies
 #include EmbeddedNtscMovies
 #endif
+#ifdef EmbeddedVehicleArchives
+Source: "{#BuildPayload}\vehicle-archives.txt"; Flags: dontcopy
+#include EmbeddedVehicleArchives
+#endif
 #ifdef EmbeddedHevcOpening
 Source: "{#BuildPayload}\MOVIES_HEVC\ealogo_spanish_pal.mp4"; DestDir: "{app}\MOVIES_HEVC"; Flags: ignoreversion; Check: HasSpanishOpening; BeforeInstall: BackupOriginal('MOVIES_HEVC\ealogo_spanish_pal.mp4')
 Source: "{#BuildPayload}\MOVIES_HEVC\codec\avcodec-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avcodec-62.dll')
@@ -165,6 +169,9 @@ procedure BackupOriginal(FileName: string); forward;
 
 #ifndef ConsoleUpdateOnly
 #include "AssetImport.iss"
+#endif
+#ifdef EmbeddedVehicleArchives
+#include "VehicleImport.iss"
 #endif
 
 #ifdef EmbeddedNtscMovies
@@ -228,6 +235,10 @@ begin
   #ifndef ConsoleUpdateOnly
   if Result = '' then
     Result := PrepareAssetImport;
+  #endif
+  #ifdef EmbeddedVehicleArchives
+  if Result = '' then
+    PrepareVehicleArchives;
   #endif
 end;
 

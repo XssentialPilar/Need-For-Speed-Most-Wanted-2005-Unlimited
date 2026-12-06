@@ -8,6 +8,8 @@ Setup installs the replaceable x86 decoder `UnlimitedDiscx.dll` under `Unlimited
 
 The separate FFmpeg 8.1.4 libraries under `MOVIES_HEVC/codec` serve the HEVC cinematic player. [HEVC build and playback details](../../docs/build.md#hevc-cinematics)
 
+Compact, Full and Console Update reuse the same verified decoder and source directory. To inspect the exact installed build, open the FFmpeg notice and the source archive under `UnlimitedCommunity/Discx`. [Installer verification](../../docs/verification-1.1.0-beta.4.md)
+
 ## Build
 
 Run from this directory with PowerShell, Git for Windows, and LLVM-MinGW:

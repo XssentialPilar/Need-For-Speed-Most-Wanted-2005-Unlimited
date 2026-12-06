@@ -1,4 +1,5 @@
 #pragma once
+#include "nfs_shadow_filter.hpp"
 
 // The installed resource is indexed by PC TextureInfo hash. Keep the index
 // and one open handle, and read mip data only when the game creates a texture.
@@ -491,6 +492,32 @@ CreateMemoryEffect nativeMemoryEffect = nullptr;
 
 HRESULT WINAPI CreateWorldEffect(IDirect3DDevice9* device, const void* data, UINT size, const void* defines,
                                  void* include, DWORD flags, void* pool, void** effect, void** errors) {
+    std::vector<DWORD> updated;
+    unsigned filtered = 0;
+    if (nativeShadowComparison && device == trackedDevice) {
+        try {
+            filtered = unlimited_shadow_filter::ImproveEffect(device, data, size, updated);
+        } catch (const std::bad_alloc&) {
+            filtered = 0;
+        }
+    }
+    if (filtered) {
+        // A rejected effect must leave the original loader's outputs untouched.
+        void* replacement = nullptr;
+        void* diagnostics = nullptr;
+        const auto status = nativeMemoryEffect(device, updated.data(), size, defines, include, flags, pool,
+                                                effect ? &replacement : nullptr, errors ? &diagnostics : nullptr);
+        if (SUCCEEDED(status)) {
+            if (effect) *effect = replacement;
+            if (errors) *errors = diagnostics;
+            TrackEffectTextureBindings(device, status, effect);
+            if (LogFile log; log.file) std::fprintf(log.file, "World effect: %u bytes, fractional shadow PCF=%u\n",
+                                                   size, filtered);
+            return status;
+        }
+        if (replacement) reinterpret_cast<IUnknown*>(replacement)->Release();
+        if (diagnostics) reinterpret_cast<IUnknown*>(diagnostics)->Release();
+    }
     const auto result = nativeMemoryEffect(device, data, size, defines, include, flags, pool, effect, errors);
     TrackEffectTextureBindings(device, result, effect);
     if (LogFile log; log.file) std::fprintf(log.file, "World effect: %u bytes, D3D9 result %08lx\n", size,

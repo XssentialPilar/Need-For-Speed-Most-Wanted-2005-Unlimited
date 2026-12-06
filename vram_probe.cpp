@@ -17,6 +17,7 @@
 #include "nfs_pad_prompts.hpp"
 #include "renderer-lab/scene_hud_d3d12.hpp"
 #include "renderer-lab/frame_present.hpp"
+#include "renderer-lab/optical_effects_d3d9.hpp"
 #include "nfs_window_mode.hpp"
 #include "third-party/split-screen/integration.hpp"
 #include "nfs_settings.hpp"
@@ -584,8 +585,52 @@ void __fastcall ChangeWindowMode(std::uint8_t* option, void*, const char*, std::
     }
 }
 
+bool nativeShadowComparison = false;
 #include "nfs_textures.hpp"
 #include "nfs_video_options.hpp"
+#include "nfs_lens_sources.hpp"
+
+optical_effects::Pass& opticalPass = *new optical_effects::Pass;
+void (__cdecl* drawWorld360Rearview)() = nullptr;
+bool opticsComposedForView = false;
+
+void DrawCameraOptics() {
+    if (!opticalEffectsInstalled) return;
+    static unsigned active = 0;
+    const unsigned selection = (bloomEnabled ? 1u : 0u) | (lensFlareEnabled ? 2u : 0u);
+    if (!selection || GameValue<unsigned>(gameFlowStateRva) != 6) {
+        if (active) opticalPass.Reset();
+        active = 0;
+    } else if (trackedDevice && GetCurrentThreadId() == displayDeviceThread) {
+        if (lensFlareEnabled && !lensVisibility.sampledForView) SampleCameraEmitters();
+        const unsigned count = lensFlareEnabled ? lensVisibility.visibleCount : 0;
+        const HRESULT opticalResult = opticalPass.Draw(trackedDevice, bloomEnabled, lensVisibility.visible, count);
+        lensVisibility.visibleCount = 0;
+        lensVisibility.sampledForView = false;
+        if (opticalResult == S_OK && active != selection) {
+            active = selection;
+            if (LogFile log; log.file) std::fprintf(log.file,
+                "Optical effects: Bloom=%d LensFlare=%d visible_sources=%u, camera before rearview and HUD\n",
+                bloomEnabled, lensFlareEnabled, count);
+        } else if (FAILED(opticalResult)) {
+            active = 0;
+            if (LogFile log; log.file) std::fprintf(log.file, "Optical effects: renderer unavailable (%08lx)\n", opticalResult);
+        }
+    }
+}
+
+void __cdecl DrawWorld360RearviewAfterOptics() {
+    DrawCameraOptics();
+    opticsComposedForView = true;
+    drawWorld360Rearview();
+}
+
+unsigned __cdecl ComposeCameraOptics(unsigned first, unsigned second) {
+    const auto result = GameFunction<unsigned (__cdecl*)(unsigned, unsigned)>(0x2e6380)(first, second);
+    if ((result & 0xffffu) == 0x188u && !opticsComposedForView) DrawCameraOptics();
+    opticsComposedForView = false;
+    return result;
+}
 
 bool FitVideoCalibration(const char* package) {
     if (!package) return false;
@@ -793,12 +838,17 @@ ShadowFormat SelectShadowFormat(IDirect3D9* direct3d, UINT ordinal, int nativePa
 }
 
 void __cdecl ConfigureShadowPath() {
+    nativeShadowComparison = false;
     auto& nativePath = GameValue<int>(shadowPath);
     const auto choice = SelectShadowFormat(GameValue<IDirect3D9*>(0x582bd8),
                                             GameValue<UINT>(0x582c14), nativePath);
     if (choice.path != 0) {
         nativePath = choice.path;
         shadowDepthFormat = choice.format;
+        D3DADAPTER_IDENTIFIER9 identity{};
+        auto* d3d = GameValue<IDirect3D9*>(0x582bd8);
+        nativeShadowComparison = choice.path == 1 && choice.format == D3DFMT_D24S8 && d3d &&
+            SUCCEEDED(d3d->GetAdapterIdentifier(GameValue<UINT>(0x582c14), 0, &identity)) && identity.VendorId == 0x10de;
     }
     if (LogFile log; log.file) {
         std::fprintf(log.file, "Shadow depth: path=%d format=0x%08lx\n", nativePath,
@@ -1031,10 +1081,13 @@ TextureUpload UploadFullSizeTexture(IDirect3DTexture9* texture, const std::uint8
     return TextureUpload::Uploaded;
 }
 
+#include "nfs_vehicle_contact.hpp"
+
 extern "C" __attribute__((used)) int __cdecl NfsmwUploadTextureMipChain(
         IDirect3DTexture9** destination, const std::uint8_t* info, const std::uint8_t* source) {
     const auto hash = *reinterpret_cast<const std::uint32_t*>(info + 0x24);
-    if (unlimited_textures::Upload(GameValue<IDirect3DDevice9*>(0x582bdc), destination, hash)) return TRUE;
+    auto* device = GameValue<IDirect3DDevice9*>(0x582bdc);
+    if (unlimited_textures::Upload(device, destination, hash)) return TRUE;
     const auto result = UploadFullSizeTexture(*destination, info, source);
     constexpr std::uint32_t uiSamples[] = {0xe0463afa, 0x545570c6, 0x1a6d3d2c, 0x03c174cf, 0x20865c0a, 0x839e7d77};
     static volatile LONG reported[std::size(uiSamples)]{};
@@ -1089,6 +1142,65 @@ __attribute__((naked)) void UploadTextureMipChain() {
 bool InstallFullSizeTextureUpload() {
     constexpr std::uint8_t nativeLoop[] = {0x33,0xdb,0x85,0xc9,0x7e,0x71};
     return InstallInlineCall(0x2ddfaa, nativeLoop, &UploadTextureMipChain);
+}
+
+// The retail callback copies TextureInfo::baseBytes into each cube face.
+// An upgraded source face can be larger than the cube's allocated surface.
+extern "C" __attribute__((used)) void __cdecl NfsmwUploadReflectionFace(
+        const std::uint8_t* info, unsigned face) {
+    if (!info || face >= 6) return;
+    auto* entry = *reinterpret_cast<const std::uint8_t* const*>(info);
+    auto* cube = GameValue<IDirect3DCubeTexture9*>(0x582a64);
+    if (!entry || !cube) return;
+    auto* sourceTexture = *reinterpret_cast<IDirect3DTexture9* const*>(entry + 0x18);
+    if (!sourceTexture) return;
+
+    movie_pass::Com<IDirect3DSurface9> source, target;
+    D3DSURFACE_DESC sourceDesc{}, targetDesc{};
+    if (FAILED(sourceTexture->GetSurfaceLevel(0, source.Put())) ||
+        FAILED(cube->GetCubeMapSurface(static_cast<D3DCUBEMAP_FACES>(face), 0, target.Put())) ||
+        FAILED(source->GetDesc(&sourceDesc)) || FAILED(target->GetDesc(&targetDesc))) return;
+
+    using CopySurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*,
+                                         IDirect3DSurface9*, const PALETTEENTRY*, const RECT*,
+                                         DWORD, D3DCOLOR);
+    const auto d3dx = GetModuleHandleW(L"d3dx9_26.dll");
+    const auto copy = d3dx ? reinterpret_cast<CopySurface>(GetProcAddress(d3dx, "D3DXLoadSurfaceFromSurface")) : nullptr;
+    if (!copy) return;
+    constexpr DWORD noResampling = 1; // D3DX_FILTER_NONE
+    constexpr DWORD triangle = 4;    // D3DX_FILTER_TRIANGLE
+    const bool resize = sourceDesc.Width != targetDesc.Width || sourceDesc.Height != targetDesc.Height;
+    const auto result = copy(target.Get(), nullptr, nullptr, source.Get(), nullptr, nullptr,
+                             resize ? triangle : noResampling, 0);
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Reflection cube face %u: %ux%u -> %ux%u, HRESULT=%08lx\n",
+                     face, sourceDesc.Width, sourceDesc.Height, targetDesc.Width, targetDesc.Height,
+                     static_cast<unsigned long>(result));
+}
+
+__attribute__((naked)) void UploadReflectionFace() {
+    asm(
+        "pushfl\n"
+        "pushal\n"
+        "pushl %ebx\n" // Face index.
+        "pushl %eax\n" // TextureInfo from the engine lookup.
+        "call _NfsmwUploadReflectionFace\n"
+        "addl $8, %esp\n"
+        // Continue at the loop increment, past the old lock, copy and unlock.
+        "addl $0x64, 36(%esp)\n"
+        "popal\n"
+        "popfl\n"
+        "ret\n");
+}
+
+bool InstallReflectionFaceUpload() {
+    constexpr std::uint8_t lockStart[] = {0x6a, 0x00, 0x8b, 0xe8, 0x8b, 0x45, 0x00};
+    constexpr std::uint8_t rawCopy[] = {0x8b, 0x4d, 0x40, 0x8b, 0x7c, 0x24, 0x1c, 0x8b,
+                                       0x74, 0x24, 0x14, 0x8b, 0xc1, 0xc1, 0xe9, 0x02, 0xf3, 0xa5};
+    constexpr std::uint8_t loopAdvance[] = {0x43, 0x83, 0xfb, 0x06};
+    return MatchGameBytes(0x2bf645, rawCopy, sizeof(rawCopy)) &&
+           MatchGameBytes(0x2bf67a, loopAdvance, sizeof(loopAdvance)) &&
+           InstallInlineCall(0x2bf611, lockStart, &UploadReflectionFace);
 }
 
 bool InstallReflectionRefresh() {
@@ -1350,6 +1462,8 @@ HRESULT WINAPI ResetDisplay(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* par
         displayHost.Applying()) return D3DERR_DEVICELOST;
     // D3D9 and SetWindowPos both dispatch window messages synchronously.
     DisplayOperation operation(resettingDevice);
+    opticalPass.Reset();
+    lensVisibility.Reset();
     if (nativePassesActive && !restoreOriginalOnReset)
         nativeFrames.BeforeSceneReset(unlimited_display::ForMode(*parameters,requestedWindowMode));
     else
@@ -1390,6 +1504,8 @@ HRESULT WINAPI ResetGameDisplay(IDirect3DDevice9* device) {
 }
 
 void __cdecl ShutdownGameDisplay() {
+    opticalPass.Reset();
+    lensVisibility.Reset();
     ResetGameHevc();
     unlimited_textures::ClearDemand();
     nativeFrames.Reset();
@@ -1441,6 +1557,9 @@ bool InstallGameDisplayReset() {
 
 HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
     if (device == trackedDevice) {
+        opticsComposedForView = false;
+        lensVisibility.lampCount = lensVisibility.visibleCount = 0;
+        lensVisibility.sampledForView = false;
         UnlimitedPadPrompts::Service();
         ServiceResponsiveSplash();
         UnlimitedController::ServiceMenuName();
@@ -1628,8 +1747,8 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
         nativeShadowPass.Reset();
     }
     const HWND host = parameters && parameters->hDeviceWindow ? parameters->hDeviceWindow : window;
-    const auto requested = parameters && gameTarget ? PrepareDisplay(host,*parameters) :
-                           (parameters ? *parameters : D3DPRESENT_PARAMETERS{});
+    auto requested = parameters && gameTarget ? PrepareDisplay(host,*parameters) :
+                     (parameters ? *parameters : D3DPRESENT_PARAMETERS{});
     auto publicTarget=requested;
     auto sceneTarget = SceneTargetParameters(requested);
     HRESULT result = nativeCreateDevice(d3d, ordinal, type, window, behavior, parameters ? (privateRequested ? &sceneTarget : &publicTarget) : nullptr, device);
@@ -1666,9 +1785,47 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
             }
         }
     }
+    if (FAILED(result) && !trackedDevice && gameTarget && parameters && device &&
+        displayResetInstalled && IsWindow(host)) {
+        const HRESULT initialFailure = result;
+        const auto originalMode = requestedWindowMode;
+        if (!requested.Windowed) requestedWindowMode = unlimited_display::Mode::Borderless;
+        auto safe = PrepareDisplay(host, requested);
+        safe.BackBufferFormat = D3DFMT_UNKNOWN;
+        safe.PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
+        safe.FullScreen_RefreshRateInHz = 0;
+        safe.MultiSampleType = D3DMULTISAMPLE_NONE;
+        safe.MultiSampleQuality = 0;
+        safe.BackBufferCount = 1;
+        safe.SwapEffect = D3DSWAPEFFECT_DISCARD;
+        const auto intent = safe;
+        SetForegroundWindow(host);
+        for (unsigned attempt = 0; attempt != 4; ++attempt) {
+            safe = intent;
+            result = nativeCreateDevice(d3d, ordinal, type, window, behavior, &safe, device);
+            if (result != D3DERR_DEVICELOST || attempt == 3) break;
+            // Give the display driver time to leave the failed exclusive transition.
+            Sleep(100);
+        }
+        if (SUCCEEDED(result) && *device) {
+            requested = intent;
+            originalPresentationOnly = true;
+        } else {
+            requestedWindowMode = originalMode;
+            PrepareDisplay(host, requested);
+        }
+        if (LogFile log; log.file)
+            std::fprintf(log.file, "D3D9 startup recovery: initial=0x%08lx retry=0x%08lx mode=%u\n",
+                         initialFailure, result, static_cast<unsigned>(requestedWindowMode));
+    }
     if (FAILED(result) || !device || !*device || !parameters) return result;
     if (!gameTarget) { *parameters=publicTarget; return result; }
     RecordDisplayMode(*device,*parameters,requested);
+    if (trackedDevice != *device) {
+        ReleaseVehicleContactShader();
+        opticalPass.Reset();
+        lensVisibility.Reset();
+    }
     trackedDevice = *device;
     displayDeviceThread = GetCurrentThreadId();
     displayResetDeferred = false;
@@ -1781,11 +1938,28 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     const unsigned rate = timingMode == 3 && wcscmp(mode, L"120") == 0 ? 120 : LowThreadBudget() ? 60 : 240;
     const bool timingInstalled = !(timingMode == 5 && wcscmp(mode, L"stock") == 0) && InstallUncappedTiming(rate);
     const bool frameMenu = installed && timingInstalled && InstallFrameLimitMenu();
+    // World360 composites its own mirror immediately after its camera pass.
+    // The PC path leaves the mirror for the later frontend stage.
+    const bool pcOptics = RedirectCall(0x2e7094, 0x2e6380,
+                                       reinterpret_cast<std::uintptr_t>(&ComposeCameraOptics));
+    const auto renderer = unlimited_console::rendererBase;
+    if (renderer) {
+        const auto component = renderer - reinterpret_cast<std::uintptr_t>(engine);
+        drawWorld360Rearview = GameFunction<void (__cdecl*)()>(component + 0x340d0);
+        if (!RedirectCall(component + 0x30793, component + 0x340d0,
+                          reinterpret_cast<std::uintptr_t>(&DrawWorld360RearviewAfterOptics)))
+            drawWorld360Rearview = nullptr;
+    }
+    opticalEffectsInstalled = pcOptics && (!renderer || drawWorld360Rearview);
+    if (opticalEffectsInstalled) InstallNativeLensSources(renderer);
     effectsPageInstalled = frameMenu && settingsPath[0] && InstallVideoEffectsPage();
     InstallVideoNavigation();
     blurIntensityInstalled = InstallMotionBlurIntensity();
     const bool eaTraxRotation = InstallEATraxDefaults();
     shadowHookInstalled = InstallShadowAllocation(unlimited_console::rendererBase != 0);
+    const bool liveVehicleContact = InstallVehicleContactPass();
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Vehicle contact shadow pass: %s\n", liveVehicleContact ? "live" : "stock");
     const bool shadowMenu = shadowHookInstalled && InstallShadowQualityMenu();
     if (LogFile log; log.file)
         std::fprintf(log.file, "Shadow menu: %s\n", shadowMenu ? "extended" : "original");
@@ -1794,6 +1968,9 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
         if (LogFile log; log.file) std::fprintf(log.file, "World shadow resources: unused auxiliary depth surface skipped\n");
     }
     const bool reflectionInstalled = !LowThreadBudget() && InstallReflectionRefresh();
+    const bool reflectionFaceUpload = InstallReflectionFaceUpload();
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Reflection cube upload: %s\n", reflectionFaceUpload ? "surface-aware" : "original");
     reflectionQualityInstalled = InstallVehicleReflectionQuality();
     const bool adaptiveMirror = InstallAdaptiveRearviewMirror();
     const auto mirrorDraw = unlimited_console::rendererBase
@@ -1815,9 +1992,13 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
                      unlimited_textures::console.count, textureUpload);
     const bool reflectedLights = InstallRestoredReflectionLights();
     const char* xenonEffects = LoadOptionalXenonEffects();
-    if (LogFile log; log.file)
+    if (LogFile log; log.file) {
         std::fprintf(log.file, "Advanced graphics: effects_page=%u motion_blur_intensity=%u render_scale=%u%% ea_trax_defaults=%u threads=%u\n",
                      effectsPageInstalled, blurIntensityInstalled, renderScaleTenths * 10, eaTraxRotation, availableThreads);
+        std::fprintf(log.file, "Optical settings: menu=%u stage=%u Bloom=%u LensFlare=%u World360Camera=%u native_lights=%u\n",
+                     effectsPageInstalled, opticalEffectsInstalled, bloomEnabled, lensFlareEnabled,
+                     drawWorld360Rearview != nullptr, nativeLensSourcesInstalled);
+    }
     xenonStartup = xenonPreference = settingsPath[0] &&
         GetPrivateProfileIntW(L"Graphics", L"XenonEffects", 0, settingsPath) == 1;
     xenonUnavailable = xenonStartup && std::strcmp(xenonEffects, "enabled") != 0 &&

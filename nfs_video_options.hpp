@@ -8,6 +8,11 @@ constexpr int motionBlurMax = 200;
 int filtersPreference = -1;
 int blurPreference = -1;
 int blurStrength = 100;
+constexpr wchar_t bloomSettingKey[] = L"Bloom";
+constexpr wchar_t lensFlareSettingKey[] = L"LensFlare";
+bool bloomEnabled = false;
+bool lensFlareEnabled = false;
+bool opticalEffectsInstalled = false;
 float blurMultiplier = 1.1f;
 unsigned renderScaleTenths = 10;
 bool effectsPageInstalled = false;
@@ -24,6 +29,8 @@ void LoadVideoEffectsSettings() {
     };
     filtersPreference = std::clamp(read(L"GameFilters", -1), -1, 1);
     blurPreference = std::clamp(read(L"MotionBlur", -1), -1, 1);
+    bloomEnabled = read(bloomSettingKey, 0) == 1;
+    lensFlareEnabled = read(lensFlareSettingKey, 0) == 1;
     blurStrength = std::clamp(read(L"MotionBlurIntensity", 100), 10, motionBlurMax);
     blurMultiplier = 1.1f * blurStrength / 100.f;
     renderScaleTenths = std::clamp(read(L"RenderScaleTenths", LowThreadBudget() ? 8 : 10), int(minRenderScale), int(maxRenderScale));
@@ -192,7 +199,7 @@ TextureQualityLabels TextureQualityText(int language) {
     }
 }
 
-enum class VideoEffect { Filters, Blur, Strength, Scale, Rearview, Tracks, Textures };
+enum class VideoEffect { Filters, Blur, Strength, Scale, Rearview, Tracks, Textures, Bloom, LensFlare };
 
 bool PostEffectEnabled(VideoEffect setting) {
     const bool filters = setting == VideoEffect::Filters;
@@ -204,7 +211,11 @@ template<VideoEffect setting>
 void __fastcall DrawVideoEffect(std::uint8_t* option) {
     const auto language = GameValue<int>(0x4f41c0);
     const auto text = VideoEffectsText(language);
-    if constexpr (setting == VideoEffect::Tracks) {
+    if constexpr (setting == VideoEffect::Bloom || setting == VideoEffect::LensFlare) {
+        constexpr bool bloom = setting == VideoEffect::Bloom;
+        const bool enabled = bloom ? bloomEnabled : lensFlareEnabled;
+        SetOptionText(option, bloom ? "Bloom" : "Lens Flare", enabled ? text.on : text.off);
+    } else if constexpr (setting == VideoEffect::Tracks) {
         const auto songs = EATraxText(language);
         using FindString = const char* (__fastcall*)(void*, std::uint32_t);
         const auto* title = GameFunction<FindString>(0x16bb80)(nullptr, 0xdcfb6b36);
@@ -246,7 +257,12 @@ template<VideoEffect setting>
 void __fastcall ChangeVideoEffect(std::uint8_t* option, void*, const char*, std::int32_t message) {
     const int direction = VideoOptionDirection(message);
     if (!direction) return;
-    if constexpr (setting == VideoEffect::Tracks) {
+    if constexpr (setting == VideoEffect::Bloom || setting == VideoEffect::LensFlare) {
+        constexpr bool bloom = setting == VideoEffect::Bloom;
+        auto& enabled = bloom ? bloomEnabled : lensFlareEnabled;
+        if (!SaveVideoSetting(bloom ? bloomSettingKey : lensFlareSettingKey, !enabled)) return;
+        enabled = !enabled;
+    } else if constexpr (setting == VideoEffect::Tracks) {
         if (EATraxFullyActive() || !RestoreEATraxRotation()) return;
         GameFunction<void (__cdecl*)(bool)>(0x0df330)(true);
     } else if constexpr (setting == VideoEffect::Rearview) {
@@ -297,10 +313,14 @@ bool InstallMotionBlurIntensity() {
 }
 
 void BuildVideoEffectsPage(std::uint8_t* screen) {
-    static std::array<void*,15> filters{}, blur{}, intensity{}, scale{}, mirror{}, tracks{}, textures{};
+    static std::array<void*,15> filters{}, blur{}, intensity{}, scale{}, mirror{}, tracks{}, textures{}, bloom{}, flare{};
     if (unlimited_textures::installed)
         AddUnlimitedVideoOption(screen, textures, &ChangeVideoEffect<VideoEffect::Textures>, &DrawVideoEffect<VideoEffect::Textures>);
     AddUnlimitedVideoOption(screen, filters, &ChangeVideoEffect<VideoEffect::Filters>, &DrawVideoEffect<VideoEffect::Filters>);
+    if (opticalEffectsInstalled) {
+        AddUnlimitedVideoOption(screen, bloom, &ChangeVideoEffect<VideoEffect::Bloom>, &DrawVideoEffect<VideoEffect::Bloom>);
+        AddUnlimitedVideoOption(screen, flare, &ChangeVideoEffect<VideoEffect::LensFlare>, &DrawVideoEffect<VideoEffect::LensFlare>);
+    }
     AddUnlimitedVideoOption(screen, blur, &ChangeVideoEffect<VideoEffect::Blur>, &DrawVideoEffect<VideoEffect::Blur>);
     if (blurIntensityInstalled)
         blurIntensityOption = AddUnlimitedVideoOption(screen, intensity, &ChangeVideoEffect<VideoEffect::Strength>, &DrawVideoEffect<VideoEffect::Strength>);

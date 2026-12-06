@@ -60,6 +60,19 @@ Pass `-NtscMovieBundle` with a directory containing the prepared `MOVIES_HD` fol
 
 Keep `NFSMW-Unlimited-Setup.exe` and its `-1.bin` payload together, then run Setup. It installs each cutscene into `MOVIES_HD` when the matching filename exists in the installation's original `MOVIES` folder. It skips identical replacements and backs up existing files it replaces. The payload contains the prepared video with the original PC-language audio. Use the upstream terms when distributing the sources or derived packages. [Cutscene preparation and credits](../xbox-360-integration.md#full-hd-cutscenes)
 
+### Native vehicle remaster in the Full local build
+
+Pass `-VehicleBundle` alongside `-NtscMovieBundle` to embed a prepared vehicle bundle with `manifest.json` and its `CARS` directory. The preparation script accepts a supported game directory, console geometry ZIP, vehicle texture ZIP, an extracted vinyl directory, and a new output directory. It preserves stock texture IDs when the replacement pack has no matching entry.
+
+```powershell
+py -3 installer/stage_vehicle_remaster.py 'C:/Games/NFSMW Build Input' 'C:/Assets/Vehicle Models.zip' 'C:/Assets/Vehicle Textures.zip' 'C:/Assets/Vinyls' 'C:/Assets/Prepared Vehicles'
+./installer/build.ps1 @consoleInputs -VerifiedTexturePack 'C:/Assets/UnlimitedTextures.bin' `
+    -NtscMovieBundle 'C:/Assets/Prepared NTSC Cutscenes' -VehicleBundle 'C:/Assets/Prepared Vehicles' `
+    -OutputDirectory ./dist/full-local
+```
+
+The build checks stock and replacement SHA-256 values. Setup backs up verified stock archives before replacement and keeps the existing vehicle set if any expected archive is missing or locally modified. Use `installer/apply_vehicle_remaster.ps1 -Game <game-directory> -Payload <bundle-directory>` for a local import outside Setup. [Vehicle and package verification](verification-1.1.0-beta.4.md)
+
 ### Packaging an already verified runtime
 
 Use `-VerifiedRuntime` with `-VerifiedRuntimeSha256` to put the same tested `d3d9.dll` in every edition. Pass `-DiscxPayload` to reuse the complete DISCX directory from that installation, including its matching FFmpeg source. `-ScratchDirectory` accepts an existing writable directory on a separate volume. The build removes its temporary staging directory when it finishes.
@@ -88,7 +101,7 @@ The compact build creates **NFSMW-Unlimited-Compact-Setup.exe**. It works on a s
 
 Setup generates the alternate track archive from the included UPS delta and the verified stock PC stream. It retains an existing alternate archive and logs when an incompatible or missing stock stream prevents generation.
 
-The 8K remaster, console soundtrack bank, and embedded NTSC cinematic bundle are Full Edition payloads. The Compact builder supports the separate HEVC opening through `-HevcBundle`, and the installer can import prepared VP6 films. It retains the texture quality selector. With Xbox 360 effects active, the profiles apply to the available console textures. Higher settings use the largest available mip level up to the existing console cap of 2048 pixels. The original PC soundtrack is used when a compatible console music bank is unavailable. Setup preserves previously installed optional banks.
+The 8K remaster, console soundtrack bank, embedded NTSC cinematic bundle and prepared vehicle remaster are Full Edition payloads. The Compact builder supports the separate HEVC opening through `-HevcBundle`, and the installer can import prepared VP6 films. It retains the texture quality selector. With Xbox 360 effects active, the profiles apply to the available console textures. Higher settings use the largest available mip level up to the existing console cap of 2048 pixels. The original PC soundtrack is used when a compatible console music bank is unavailable. Setup preserves previously installed optional banks.
 
 The compact build stores each identical console mip chain once and keeps the full set of texture IDs. It includes the DISCX FFmpeg source and bundled third-party notices. The optional HEVC bundle carries its own license, source reference, and build recipe.
 
