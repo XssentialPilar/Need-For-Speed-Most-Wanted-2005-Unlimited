@@ -1,6 +1,8 @@
 # Player guide
 
-Unlimited is a community patch for the original Windows PC 1.3 release of Need for Speed Most Wanted (2005). Setup validates the executable and looks for the game's track and global resource directories. The game is launched through its normal shortcut or `speed.exe`.
+Unlimited is a community patch for the original Windows PC 1.3 release of Need for Speed Most Wanted (2005). Its graphics enhancements build on the Xbox 360 edition and preserve the visual style of the original game.
+
+Setup validates the executable and looks for the game's track and global resource directories. Launch the game through your usual shortcut or `speed.exe`.
 
 ## Choose a download
 
@@ -9,7 +11,7 @@ Unlimited is a community patch for the original Windows PC 1.3 release of Need f
 | [Compact Edition v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Compact-Setup.exe) | Current GitHub installer for PC 1.3. Includes the beta.4 runtime, HD interface, Xbox 360 graphics and engine sounds, DISCX, local split screen, and the 4K HEVC EA opening for compatible Spanish installations. |
 | [Full Edition v1.1.0-beta.2 on Google Drive](https://drive.google.com/drive/folders/1xEiiy1MA_3MCICoZwh2WOgqz5bfkMTJ7) | Older complete bundle. Keep its setup EXE and BIN together. Local beta.4 Full builds can also embed the native vehicle remaster. See the [Full build guide](build.md#full-local-build-with-xbox-360-ntsc-cutscenes). |
 | [Console Update v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Console-Update.exe) | Updates an existing Unlimited installation with the Xbox 360 texture bank. It keeps installed optional assets and settings. |
-| [Beta.2 setup guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Archived installation instructions instructions for the beta.2 downloads in another language. |
+| [Beta.2 setup guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Archived installation instructions for the beta.2 downloads. |
 
 The Compact and Console Update releases share the beta.4 runtime. A local beta.4 Full build can embed the 8K texture bank, Xbox 360 soundtrack, all 69 localized NTSC VP6 replacements, and the prepared vehicle remaster. Setup backs up supported vehicle archives and preserves the installed vehicle set when it finds a locally modified archive.
 
