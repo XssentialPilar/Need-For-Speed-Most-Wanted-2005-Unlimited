@@ -12,11 +12,11 @@ MATERIAL = struct.Struct("<30f")
 MATERIAL_CHUNK = 0x00135200
 
 
-def unpack_jdlz(data, *, verify_refills=False):
+def unpack_jdlz(data, *, verify_refills=False, max_output=32 * 1024 * 1024):
     if data[:8] != b"JDLZ\x02\x10\0\0":
         raise ValueError("Invalid JDLZ signature")
     length, packed_length = struct.unpack_from("<II", data, 8)
-    if not 16 <= packed_length <= len(data) or not 0 < length <= 32 * 1024 * 1024:
+    if not 16 <= packed_length <= len(data) or not 0 < length <= max_output:
         raise ValueError("Invalid JDLZ block size")
     data = memoryview(data)[:packed_length]
     output = bytearray()

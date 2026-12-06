@@ -14,6 +14,7 @@
 #include "nfs_controller.hpp"
 #include "nfs_discx.hpp"
 #include "nfs_rumble.hpp"
+#include "nfs_pad_prompts.hpp"
 #include "renderer-lab/scene_hud_d3d12.hpp"
 #include "renderer-lab/frame_present.hpp"
 #include "nfs_window_mode.hpp"
@@ -1356,6 +1357,7 @@ HRESULT WINAPI ResetDisplay(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* par
     // Movie output borrows the D3D9 destination only for a single draw. Its
     // GPU device and private textures can survive a scene swapchain reset.
     nativeMoviePass.Invalidate();
+    ResetGameHevc();
     nativeShadowPass.Reset();
     const HWND window=parameters->hDeviceWindow ? parameters->hDeviceWindow : gameFocusWindow;
     const auto intent=PrepareDisplay(window,*parameters);
@@ -1388,6 +1390,7 @@ HRESULT WINAPI ResetGameDisplay(IDirect3DDevice9* device) {
 }
 
 void __cdecl ShutdownGameDisplay() {
+    ResetGameHevc();
     unlimited_textures::ClearDemand();
     nativeFrames.Reset();
     nativeMoviePass.Reset();
@@ -1437,6 +1440,12 @@ bool InstallGameDisplayReset() {
 }
 
 HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
+    if (device == trackedDevice) {
+        UnlimitedPadPrompts::Service();
+        ServiceResponsiveSplash();
+        UnlimitedController::ServiceMenuName();
+    }
+    ExpireGameHevc();
     UnlimitedRumble::Service();
     if (device == trackedDevice && (rebuildingDisplay || resettingDevice || displayHost.Applying()))
         return D3DERR_DEVICELOST;
@@ -1448,6 +1457,7 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
             DisplayOperation operation(resettingDevice);
             nativeFrames.Reset();
             nativeMoviePass.Invalidate();
+            ResetGameHevc();
             nativeShadowPass.Reset();
             if (LogFile log; log.file) std::fputs("Frame presentation: suspended for window transition\n", log.file);
         }
@@ -1495,9 +1505,12 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
     }
     if (frameStatistics) QueryPerformanceCounter(&end);
     if (FAILED(result)) {
-        if (nativePassesActive && result == D3DERR_DEVICELOST) {
-            nativeMoviePass.Reset();
-            nativeShadowPass.Reset();
+        if (result == D3DERR_DEVICELOST) {
+            ResetGameHevc();
+            if (nativePassesActive) {
+                nativeMoviePass.Reset();
+                nativeShadowPass.Reset();
+            }
         }
         return result;
     }
@@ -1610,6 +1623,7 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
     const bool privateRequested = nativePassFactorySelected && d3d == trackedFactory && parameters && device && gameTarget;
     if (privateRequested && trackedDevice) {
         nativeFrames.Reset();
+        ResetGameHevc();
         nativeMoviePass.Reset();
         nativeShadowPass.Reset();
     }
@@ -1663,6 +1677,7 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
     unlimited_split_screen::SetGameWindow(window);
     nativePassesActive = nativePassesAtStartup != 9 && scene_hud::SupportsDevice(*device);
     nativeMoviePass.SetBackend(nativePassesAtStartup);
+    PrepareGameHevc();
     UpdateAspect(parameters->BackBufferWidth, parameters->BackBufferHeight);
     if (LogFile log; log.file) {
         D3DDISPLAYMODE mode{};
@@ -1748,12 +1763,16 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     const bool languages = unlimited_language::InstallLanguageMenu();
     const bool audio = InstallSurroundAudio();
     const bool controller = UnlimitedController::Install(executable);
+    const bool controllerNames = UnlimitedController::InstallMenuName(executable);
+    const bool controllerBindings = UnlimitedController::InstallBindingLabels();
+    const bool padPrompts = UnlimitedPadPrompts::Install(executable, settingsPath);
     const bool rumble = UnlimitedRumble::Install(executable, settingsPath);
     aspectHookInstalled = InstallAspectCorrection();
     const bool responsiveHud = aspectHookInstalled && InstallResponsiveRaceHud();
     const bool frontendServices = InstallResponsiveSongNotice(aspectHookInstalled);
     const bool responsiveSongNotice = aspectHookInstalled && frontendServices;
     const bool optionLayout = InstallResponsiveOptionLayout();
+    const bool splashLayout = optionLayout && aspectHookInstalled && InstallResponsiveSplash();
     const bool moviePresentation = InstallMoviePresentation(unlimited_console::rendererBase);
     const bool shadowNative = nativePassFactorySelected && nativePassesAtStartup == 12 && InstallNativeShadowList();
     if (GetEnvironmentVariableW(L"NFSMW_PACE60", mode, 8) == 1 && mode[0] == L'1') frameLimitIndex = 2;
@@ -1809,6 +1828,7 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
                      rearviewCameras, responsiveMirror);
         std::fprintf(log.file, "Unlimited UI: artwork=game_textures instruments=game language_selector_layout=%u hd_cursor=%u splash_brand=%u song_notice_anchors=%u\n",
                      optionLayout, cursorScaling, splashBrand, responsiveSongNotice);
+        std::fprintf(log.file,"Splash layout: %s\n",splashLayout?"responsive widescreen art":"stock");
         std::fprintf(log.file, "\nSession pid=%lu frame_limit=%u graphics_menu=%s present_call=%s sim_step=%uHz timing=%s shadows=%s shadow_continuity=%s cube_reflections=%s font_atlas=%s filtering=%s\n",
                      GetCurrentProcessId(), EffectiveFrameLimit(), frameMenu ? "FPS option" : "stock",
                      installed ? "verified" : "unmodified",
@@ -1819,6 +1839,9 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
         std::fprintf(log.file, "Unlimited modules: aspect=%u native_display=%u hd_upload=%u surround=%u controllers=%u reflected_lights=%u reflection_pools=%u xenon_effects=%s\n",
                      aspectHookInstalled, displayCaps && aspectHookInstalled, textureUpload, audio,
                      controller, reflectedLights, renderPoolsExpanded, xenonEffects);
+        std::fprintf(log.file, "Controller prompts: %s; device names: %s; binding labels: %s\n",
+                     padPrompts ? "Xbox / PlayStation" : "stock", controllerNames ? "physical SDL" : "stock",
+                     controllerBindings ? "physical SDL" : "stock");
         std::fprintf(log.file, "Unlimited modules: hud_anchors=%u car_lod=%u cube_sizes=%u rearview_target=%u rumble=%u language_boot=%u language_menu=%u cinematic_fit=%u\n",
                      responsiveHud, carDetail, reflectionQualityInstalled, adaptiveMirror, rumble, languageBootstrapInstalled,
                      languages, moviePresentation);

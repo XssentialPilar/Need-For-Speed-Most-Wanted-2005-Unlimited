@@ -1,5 +1,7 @@
 #pragma once
 
+#include "nfs_splash.hpp"
+
 namespace {
 
 // In these packages FEng lays out indexed label/value pairs. Use their authored
@@ -129,6 +131,77 @@ bool FitSplashText(D3DMATRIX& matrix, unsigned format, float width, float height
     return true;
 }
 
+using FeText = void(__thiscall*)(void*,const OptionColor&,const std::uint16_t*,void*,D3DMATRIX*,void*,void*);
+using FeMeasure = float(__thiscall*)(void*,const std::uint16_t*,unsigned,unsigned,bool);
+
+D3DMATRIX SplashTextMatrix(const D3DMATRIX& source, unsigned format, float left, float middle,
+                           float measuredWidth, float fontHeight, float scale) {
+    auto matrix=source;
+    matrix._11=matrix._22=scale;
+    matrix._12=matrix._21=0;
+    const float horizontal=(format&2)?1.0f:(format&1)?.5f:0.0f;
+    const float vertical=(format&4)?.5f:(format&8)?1.0f:0.0f;
+    matrix._41=left+horizontal*measuredWidth*scale;
+    matrix._42=middle+(vertical-.5f)*fontHeight*scale;
+    return matrix;
+}
+
+void RenderSplashPrompt(FeText render,FeMeasure measure,void* font,void* object,const D3DMATRIX& source,
+                        void* cached,void* view,const SplashFrame& frame,int alpha) {
+    const auto style=UnlimitedPadPrompts::CurrentStyle();
+    const bool spanish=GameValue<int>(0x4f41c0)==4;
+    const unsigned flags=HudField<unsigned>(object,0x1c);
+    const unsigned format=HudField<unsigned>(object,0x6c);
+    const float fontHeight=HudField<float>(font,0x24);
+    if (!(fontHeight>0&&fontHeight<256)) return;
+    const float limit=frame.picture.Width()-28.0f;
+    const OptionColor color{244,247,251,alpha};
+    auto width=[&](const wchar_t* value) {
+        return measure(font,reinterpret_cast<const std::uint16_t*>(value),flags,0,false);
+    };
+    auto run=[&](const wchar_t* value,float left,float scale) {
+        auto where=SplashTextMatrix(source,format,left,frame.promptY,width(value),fontHeight,scale);
+        render(font,color,reinterpret_cast<const std::uint16_t*>(value),object,&where,cached,view);
+    };
+
+    if (style!=SplashInput::Keyboard) {
+        using namespace UnlimitedPadPrompts;
+        const auto hash=ChooseTexture(Hash("PC_KEY_ENTER"),style);
+        auto* icon=GameFunction<void*(__cdecl*)(unsigned,int,int)>(0x103400)(hash,0,0);
+        auto* pool=GameValue<void*>(0x51cfa0);
+        const auto* prefix=spanish?L"Presiona":L"Press";
+        const auto* suffix=spanish?L"para continuar":L"to continue";
+        if (icon && HudField<unsigned>(icon,0x24)==hash && pool &&
+            HudField<int>(pool,0x2c)-HudField<int>(pool,0x18)>=96) {
+            const float scale=std::min(16.0f/fontHeight,limit/(width(prefix)+width(suffix)+fontHeight*1.9f));
+            const float iconSize=fontHeight*scale*1.45f, gap=fontHeight*scale*.28f;
+            const float left=320.0f-(scale*(width(prefix)+width(suffix))+iconSize+2*gap)*.5f;
+            const float iconLeft=left+width(prefix)*scale+gap;
+            run(prefix,left,scale);
+            run(suffix,iconLeft+iconSize+gap,scale);
+            auto& matrix=HudField<D3DMATRIX>(cached,0x30);
+            const auto saved=matrix;
+            matrix={};
+            matrix._11=matrix._22=matrix._33=matrix._44=1;
+            const unsigned ink=PlateTint(255,255,255,static_cast<unsigned>(std::clamp(alpha,0,255)));
+            const unsigned colors[]{ink,ink,ink,ink};
+            using Add=void(__thiscall*)(void*,float,float,float,float,float,float,float,float,float,
+                                      const unsigned*,void*,void*);
+            GameFunction<Add>(0x182820)(cached,iconLeft,frame.promptY-iconSize*.5f,
+                iconLeft+iconSize,frame.promptY+iconSize*.5f,1,0,0,1,1,colors,icon,view);
+            matrix=saved;
+            return;
+        }
+    }
+
+    const wchar_t* label=spanish?L"Haz clic o presiona Enter para continuar":L"Click or press Enter to continue";
+    if (style==SplashInput::Xbox) label=spanish?L"Presiona A para continuar":L"Press A to continue";
+    if (style==SplashInput::PlayStation) label=spanish?L"Presiona Cruz para continuar":L"Press Cross to continue";
+    const float pixels=width(label);
+    const float scale=std::min(16.0f/fontHeight,limit/std::max(pixels,1.0f));
+    run(label,320-pixels*scale*.5f,scale);
+}
+
 void __fastcall RenderResponsiveOption(void* font, void*, const OptionColor& color, const std::uint16_t* text,
                                        void* object, D3DMATRIX* source, void* cached, void* renderInfo) {
     const auto render = GameFunction<void(__thiscall*)(void*,const OptionColor&,const std::uint16_t*,void*,
@@ -146,7 +219,27 @@ void __fastcall RenderResponsiveOption(void* font, void*, const OptionColor& col
         auto* renderingPackage = GameValue<void*>(0x51cfac);
         const char* name = renderingPackage ? HudField<const char*>(renderingPackage,0x0c) : nullptr;
         const auto measure = GameFunction<float(__thiscall*)(void*,const std::uint16_t*,unsigned,unsigned,bool)>(0x186130);
-        if (name && !_stricmp(name, "MW_LS_Splash.fng")) {
+        if (responsiveSplash && IsSplashPackage(name)) {
+            if (hash!=splashBrand && hash!=splashCopyright) return;
+            const auto frame=CurrentSplashFrame();
+            const float width=measure(font,text,HudField<unsigned>(object,0x1c),0,false);
+            const float height=HudField<float>(font,0x24);
+            if (!(height>0&&height<256&&width>0&&width<65536)) return;
+            if (hash==splashBrand) {
+                const float scale=std::min(15.0f/height,(frame.logo.Width()-8.0f)/width);
+                const float left=activeLayout.aspect<1.3f ? frame.logo.CenterX()-width*scale*.5f :
+                                 frame.logo.right-width*scale-10.0f;
+                fitted=SplashTextMatrix(*source,format,left,
+                                        frame.brandY,width,height,scale);
+                actualColor={151,212,246,color.alpha};
+            } else {
+                const float scale=std::min(9.5f/height,(frame.picture.Width()-24.0f)/width);
+                fitted=SplashTextMatrix(*source,format,320-width*scale*.5f,frame.copyrightY,width,height,scale);
+                RenderSplashPrompt(render,measure,font,object,*source,cached,renderInfo,frame,color.alpha);
+                actualColor={185,198,205,color.alpha};
+            }
+            drawMatrix=&fitted;
+        } else if (IsSplashPackage(name)) {
             // The splash retains unused off-canvas strings, including a debug
             // placeholder. A tall viewport would otherwise expose them.
             if (hash == 0xf1414fde || !(source->_41 >= 0 && source->_41 <= 640 &&

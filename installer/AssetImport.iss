@@ -34,6 +34,7 @@ begin
     AssetEdits[Button.Tag].Text := Folder;
 end;
 
+#ifndef EmbeddedNtscMovies
 procedure InitializeWizard;
 var
   Instructions, LabelText: TNewStaticText;
@@ -85,6 +86,7 @@ begin
   #endif
   AssetEdits[1].Text := ExpandConstant('{param:HDMOVIES|}');
 end;
+#endif
 
 function AssetDigest(Path: string): string;
 begin
@@ -241,8 +243,10 @@ begin
     if Trim(AssetEdits[0].Text) <> '' then
       Result := PrepareHudImport(Trim(AssetEdits[0].Text), GameRoot);
     #endif
+    #ifndef EmbeddedNtscMovies
     if (Result = '') and (Trim(AssetEdits[1].Text) <> '') then
       Result := PrepareMovieImport(Trim(AssetEdits[1].Text), GameRoot);
+    #endif
     #ifdef EmbeddedConsolePack
     if Result = '' then PrepareConsoleEngineImport(GameRoot);
     #endif

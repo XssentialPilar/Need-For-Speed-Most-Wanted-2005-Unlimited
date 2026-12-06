@@ -18,6 +18,7 @@
 #include "integration.hpp"
 #include "../../nfs_settings.hpp"
 #include "../../nfs_discx.hpp"
+#include "../../nfs_pad_prompts.hpp"
 
 #define THISCALL __attribute__((thiscall))
 #undef FASTCALL
@@ -578,14 +579,15 @@ static bool MakeIconTexture(IDirect3DDevice9* device, EmbeddedIcon& icon, const 
     return true;
 }
 
-static void* RegisterEmbeddedTexture(EmbeddedIcon& icon, const uint8_t* base, uint32_t hash, const char* name) {
+static void* RegisterEmbeddedTexture(EmbeddedIcon& icon, const uint8_t* base, uint32_t hash, const char* name,
+                                     D3DFORMAT format = D3DFMT_A8R8G8B8) {
     if (base != icon.base) {
         memcpy(icon.info, base, 0x7c);
         memcpy(icon.platform, *reinterpret_cast<void* const*>(base), sizeof(icon.platform));
         auto* platform = icon.platform;
         auto* info = icon.info;
         At<void*>(platform, 0) = At<void*>(platform, 4) = platform;
-        At<uint32_t>(platform, 0x14) = D3DFMT_A8R8G8B8;
+        At<uint32_t>(platform, 0x14) = format;
         At<IDirect3DTexture9*>(platform, 0x18) = icon.texture;
         At<void*>(info, 0) = platform;
         std::fill_n(info + 0xc, 0x18, 0);
@@ -612,8 +614,16 @@ static void* GetEmbeddedIcon(EmbeddedIcon& icon, uint32_t baseHash, uint32_t has
 }
 
 #include "discx_tab.inc"
+#include "pad_prompt_textures.inc"
+#include "splash_backdrop.inc"
 
 static void* __cdecl Hook_GetTextureInfo(uint32_t hash, int useDefault, int b) {
+    using namespace UnlimitedPadPrompts;
+    const auto backdrop = hash - unlimited_split_screen::splashBackdropHash;
+    if (backdrop < std::size(unlimited_split_screen::splashArtworkHashes)) return GetSplashBackdrop(backdrop);
+    const auto blendArtwork = hash - unlimited_split_screen::splashBlendArtworkHash;
+    if (blendArtwork < std::size(unlimited_split_screen::splashArtworkHashes)) return GetSplashBlendArtwork(blendArtwork);
+    if (hash - firstTexture < 2 * std::size(glyphs)) return GetPadPromptTexture(hash, useDefault, b);
     constexpr const uint8_t* splitCoverage[] = {splitTwoAlpha, splitThreeAlpha, splitFourAlpha};
     constexpr const char* splitNames[] = {"MODE_ICON_SPLIT_2", "MODE_ICON_SPLIT_3", "MODE_ICON_SPLIT_4"};
     for (size_t i = 0; i < std::size(splitIconHashes); ++i) {
@@ -1090,6 +1100,7 @@ static void* FASTCALL Hook_MinimapDelete(void* map, void*, unsigned flags) {
 
 #include "ui.inc"
 #include "raceopts.inc"
+#include "quick_race_difficulty.inc"
 
 // the game is a 32-bit program (2 GB of address space without the large address aware flag):
 // how much is left, and the biggest free block (D3D / streaming allocations need one piece)
@@ -1766,10 +1777,11 @@ bool unlimited_split_screen::Install(HMODULE executable) {
     *separator = '\0';
     LoadConfig();
     InstallGetTextureInfoDetour();
-    if (!cfg.enabled) return false;
     char logPath[MAX_PATH];
-    if (cfg.debug && snprintf(logPath, sizeof(logPath), "%s\\NFSMWSplitScreen.log", g_dir) < MAX_PATH)
+    if (cfg.debug && !g_log && snprintf(logPath, sizeof(logPath), "%s\\NFSMWSplitScreen.log", g_dir) < MAX_PATH)
         g_log = fopen(logPath, "w");
+    InstallQuickRaceDifficulty();
+    if (!cfg.enabled) return false;
     LoadBindings();
     ::Install();
     if (g_log) AddVectoredExceptionHandler(0, CrashFilter);
@@ -1807,4 +1819,57 @@ int unlimited_split_screen::FeedbackPad(int controllerPort) {
     if (g_quad && controllerPort == g_quadPort[0] && !g_quadIsAI[0]) return g_dev[2];
     if (g_quad && controllerPort == g_quadPort[1] && !g_quadIsAI[1]) return g_dev[3];
     return -1;
+}
+
+unlimited_split_screen::PadElements unlimited_split_screen::ReadPadElements(unsigned index) {
+    PadElements elements;
+    const auto* sdl = GetSdlPadApi();
+    if (!sdl || !sdl->hasButton || !sdl->hasAxis || index >= 4) return elements;
+    sdl->lock();
+    auto* pad = sdl->player(static_cast<int>(index));
+    if (pad && sdl->connected(pad)) {
+        elements.vendor = sdl->vendor ? sdl->vendor(pad) : 0;
+        elements.product = sdl->product ? sdl->product(pad) : 0;
+        elements.layout = GetPadLayout(sdl->realType ? sdl->realType(pad) : 0,
+                                       elements.vendor, elements.product);
+        for (int i = 0; i <= 20; ++i)
+            if (sdl->hasButton(pad, i)) elements.buttons |= 1u << i;
+        for (int i = 0; i < 6; ++i)
+            if (sdl->hasAxis(pad, i)) elements.axes |= 1u << i;
+    }
+    sdl->unlock();
+    return elements;
+}
+
+unlimited_split_screen::PadName unlimited_split_screen::ReadPadName(unsigned index) {
+    PadName name{};
+    const auto* sdl = GetSdlPadApi();
+    if (!sdl || index >= 4) return name;
+    sdl->lock();
+    auto* pad = sdl->player(static_cast<int>(index));
+    if (pad && sdl->connected(pad)) {
+        const auto* model = PadModelName(sdl->realType ? sdl->realType(pad) : 0,
+                                        sdl->vendor ? sdl->vendor(pad) : 0,
+                                        sdl->product ? sdl->product(pad) : 0,
+                                        sdl->name ? sdl->name(pad) : nullptr);
+        // Copy while SDL still holds the device. The game never keeps an SDL pointer.
+        snprintf(name.data(), name.size(), "%s", model);
+    }
+    sdl->unlock();
+    return name;
+}
+
+unlimited_split_screen::PromptPad unlimited_split_screen::ReadPromptPad(unsigned index) {
+    XINPUT_STATE state{};
+    bool playStation = false;
+    if (ReadGamepad(index, &state, &playStation) != ERROR_SUCCESS) return {};
+    const auto& pad = state.Gamepad;
+    std::uint32_t controls = pad.wButtons;
+    if (pad.bLeftTrigger > 72) controls |= 1u << 16;
+    if (pad.bRightTrigger > 72) controls |= 1u << 17;
+    if (pad.sThumbLX < -10500) controls |= 1u << 18;
+    if (pad.sThumbLX > 10500) controls |= 1u << 19;
+    if (pad.sThumbLY < -10500) controls |= 1u << 20;
+    if (pad.sThumbLY > 10500) controls |= 1u << 21;
+    return {true, controls, playStation};
 }

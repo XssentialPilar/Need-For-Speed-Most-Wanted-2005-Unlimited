@@ -215,8 +215,9 @@ struct DrivingFeedback {
 
 void* __fastcall KeepFeedback(DrivingFeedback* self, void*, unsigned) { return self; }
 void __fastcall Pause(DrivingFeedback* self) { self->Stop(); }
-// The PC build passes the engine interface to this slot on the stack.
-void __fastcall Resume(DrivingFeedback*, void*, void*) {}
+// DoFeedback saves ESI immediately before this call and restores it at the
+// end of the update. Slot 2 has no stack arguments in the PC build.
+void __fastcall Resume(DrivingFeedback*) {}
 void __fastcall Begin(DrivingFeedback* self) { self->ClearFrame(); }
 void __fastcall End(DrivingFeedback* self) { self->Mix(GetTickCount64()); }
 

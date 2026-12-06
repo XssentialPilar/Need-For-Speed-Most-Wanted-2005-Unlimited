@@ -10,21 +10,29 @@ static IDirect3DTexture9* FindNativeTexture(uint8_t* info) {
     return platform ? At<IDirect3DTexture9*>(platform, 0x18) : nullptr;
 }
 
-static DiscTexturePixels ReadDiscTexture(IDirect3DDevice9* device, IDirect3DTexture9* texture) {
+static DiscTexturePixels ReadDiscTexture(IDirect3DDevice9* device, IDirect3DTexture9* texture, unsigned edge = 0) {
     using Load = HRESULT (WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*,
                                   IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
     const auto library = GetModuleHandleW(L"d3dx9_26.dll");
     const auto load = library ? reinterpret_cast<Load>(GetProcAddress(library, "D3DXLoadSurfaceFromSurface")) : nullptr;
+    if (!load || !texture) return {};
+    unsigned level = 0;
     D3DSURFACE_DESC desc{};
-    if (!load || !texture || FAILED(texture->GetLevelDesc(0, &desc)) ||
-        !desc.Width || !desc.Height || desc.Width > 2048 || desc.Height > 2048) return {};
-    DiscTexturePixels pixels{desc.Width, desc.Height, std::vector<uint32_t>(desc.Width * desc.Height)};
+    if (FAILED(texture->GetLevelDesc(level, &desc)) || !desc.Width || !desc.Height) return {};
+    while (edge && std::max(desc.Width, desc.Height) > edge && level + 1 < texture->GetLevelCount()) {
+        if (FAILED(texture->GetLevelDesc(++level, &desc))) return {};
+    }
+    const auto longest = std::max(desc.Width, desc.Height);
+    const auto width = edge && longest > edge ? std::max(1u, unsigned(desc.Width * edge / longest)) : unsigned(desc.Width);
+    const auto height = edge && longest > edge ? std::max(1u, unsigned(desc.Height * edge / longest)) : unsigned(desc.Height);
+    if (width > 2048 || height > 2048) return {};
+    DiscTexturePixels pixels{width, height, std::vector<uint32_t>(width * height)};
     IDirect3DSurface9* source = nullptr;
     IDirect3DSurface9* staging = nullptr;
-    if (FAILED(texture->GetSurfaceLevel(0, &source))) return {};
-    const auto created = device->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_A8R8G8B8,
+    if (FAILED(texture->GetSurfaceLevel(level, &source))) return {};
+    const auto created = device->CreateOffscreenPlainSurface(width, height, D3DFMT_A8R8G8B8,
                                                              D3DPOOL_SYSTEMMEM, &staging, nullptr);
-    const auto copied = SUCCEEDED(created) ? load(staging, nullptr, nullptr, source, nullptr, nullptr, 1, 0) : created;
+    const auto copied = SUCCEEDED(created) ? load(staging, nullptr, nullptr, source, nullptr, nullptr, edge ? 4 : 1, 0) : created;
     source->Release();
     if (!staging) return {};
     D3DLOCKED_RECT lock{};

@@ -5,12 +5,15 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
+#include "third-party/split-screen/integration.hpp"
 
 namespace UnlimitedController {
 namespace Detail {
 
 enum class BindingType : std::int32_t {
-    None = 0, Button = 2, Pov = 3, AxisLow = 4, AxisHigh = 5, RotationHigh = 7,
+    None = 0, Button = 2, Pov = 3, AxisLow = 4, AxisHigh = 5,
+    RotationLow = 6, RotationHigh = 7, AxisFull = 8, RotationFull = 9,
 };
 
 struct Binding {
@@ -92,7 +95,164 @@ void ApplyBindings(ActionEntry* actions) {
 constexpr std::uintptr_t defaultsRva = 0x23cd80;
 constexpr std::uintptr_t firstJoystickRva = 0x51f150;
 constexpr std::uintptr_t actionTableRva = 0x51f418;
+constexpr std::uintptr_t stockDeviceNameRva = 0x228c60;
+constexpr std::uint32_t deviceNameText = 0x4e11cf90;
 std::uintptr_t imageBase = 0;
+int namedPadSlot = -1;
+int bindingPadSlot = -1;
+void* bindingMenu = nullptr;
+unlimited_split_screen::PadElements bindingElements;
+constexpr std::uintptr_t bindingRowsRva = 0x12ac70;
+constexpr std::uintptr_t stockBindingLabelRva = 0x228230;
+unlimited_split_screen::PadName displayedName{};
+
+int VirtualPadSlot(const GUID& id) {
+    if (std::memcmp(id.Data4, "XIDIVC", 6) != 0) return -1;
+    const auto slot = static_cast<int>(id.Data1 >> 16) - 1;
+    return slot >= 0 && slot < 4 ? slot : -1;
+}
+
+int MenuVirtualPadSlot() {
+    const auto joystick = *reinterpret_cast<const std::uintptr_t*>(imageBase + firstJoystickRva);
+    auto* device = joystick ? *reinterpret_cast<IDirectInputDevice8A**>(joystick + 0x218) : nullptr;
+    DIDEVICEINSTANCEA details{};
+    details.dwSize = sizeof(details);
+    return device && SUCCEEDED(device->GetDeviceInfo(&details)) ? VirtualPadSlot(details.guidInstance) : -1;
+}
+
+bool UsesUnlimitedMapper() {
+    // Only translate identifiers for the mapper bundled with Unlimited. The
+    // same DirectInput index can mean a different physical control in Xidi.
+    wchar_t path[MAX_PATH]{};
+    const auto module = GetModuleHandleW(L"Xidi.32.dll");
+    const auto length = module ? GetModuleFileNameW(module, path, MAX_PATH) : 0;
+    if (!length || length >= MAX_PATH) return false;
+    auto* basename = std::wcsrchr(path, L'\\');
+    constexpr wchar_t fileName[] = L"Xidi.ini";
+    if (!basename || static_cast<std::size_t>(basename - path) + std::size(fileName) >= MAX_PATH) return false;
+    std::wmemcpy(basename + 1, fileName, std::size(fileName));
+
+    constexpr char known[] = "[Mapper]\nType = UnlimitedPad\n\n[CustomMapper:UnlimitedPad]\n"
+                             "Template = XInputNative\nTriggerLT = Axis(Z, Positive)\nTriggerRT = Axis(RotZ, Positive)\n";
+    const auto file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    std::array<char, 384> bytes{};
+    DWORD lengthRead = 0;
+    const bool read = ReadFile(file, bytes.data(), bytes.size(), &lengthRead, nullptr);
+    CloseHandle(file);
+    if (!read || lengthRead == bytes.size()) return false;
+
+    unsigned matched = 0;
+    for (DWORD i = 0; i < lengthRead; ++i) {
+        const auto byte = bytes[i];
+        if (byte == '\r') continue;
+        if (matched >= sizeof(known) - 1 || byte != known[matched++]) return false;
+    }
+    return matched == sizeof(known) - 1;
+}
+
+const char* __fastcall MenuDeviceName(void* input, void*, int type) {
+    using StockName = const char*(__thiscall*)(void*, int);
+    const auto stock = reinterpret_cast<StockName>(imageBase + stockDeviceNameRva);
+    namedPadSlot = type == 3 ? MenuVirtualPadSlot() : -1;
+    if (namedPadSlot < 0) return stock(input, type);
+    displayedName = unlimited_split_screen::ReadPadName(namedPadSlot);
+    return displayedName.data();
+}
+
+const char* ButtonLabel(const unlimited_split_screen::PadElements& pad, unsigned index, bool spanish) {
+    using unlimited_split_screen::PadLayout;
+    // Xidi's XInputNative outputs B1-B17 in this order. Bindings store zero-based indices.
+    constexpr unsigned sdlButtons[] = {0,1,2,3,9,10,4,6,7,8,5,15,20,16,17,18,19};
+    if (index >= std::size(sdlButtons) || !(pad.buttons & (1u << sdlButtons[index]))) return nullptr;
+    constexpr const char* xbox[] = {"A","B","X","Y","LB","RB","View","Menu","LS","RS","Xbox"};
+    constexpr const char* playStation[] = {"Cross","Circle","Square","Triangle","L1","R1","Share","Options","L3","R3","PS"};
+    constexpr const char* playStationEs[] = {"Cruz","C\xEDrculo","Cuadrado","Tri\xE1ngulo","L1","R1","Share","Options","L3","R3","PS"};
+    const bool isXbox = pad.layout == PadLayout::Xbox || pad.layout == PadLayout::Xbox360;
+    if (index < std::size(xbox)) {
+        if (index == Select && pad.layout == PadLayout::Xbox360) return "Back";
+        if (index == Select && pad.layout == PadLayout::DualShock3) return "Select";
+        if (index == Select && pad.layout == PadLayout::DualSense) return "Create";
+        if (index == Start && (pad.layout == PadLayout::Xbox360 || pad.layout == PadLayout::DualShock3))
+            return "Start";
+        return isXbox ? xbox[index] : (spanish ? playStationEs[index] : playStation[index]);
+    }
+    if (index == 11 && pad.layout == PadLayout::DualSense) return spanish ? "Silenciar micro" : "Mic mute";
+    if (index == 11 && pad.vendor == 0x045e && (pad.product == 0x0b12 || pad.product == 0x0b13)) return "Share";
+    if (index == 12 && (pad.layout == PadLayout::DualShock4 || pad.layout == PadLayout::DualSense))
+        return spanish ? "Panel t\xE1" "ctil" : "Touchpad";
+    if (index >= 13 && pad.vendor == 0x054c && pad.product == 0x0df2) {
+        constexpr const char* edge[] = {"Bot\xF3n tras. der.","Bot\xF3n tras. izq.","Fn der.","Fn izq."};
+        constexpr const char* edgeEn[] = {"Right back button","Left back button","Right Fn","Left Fn"};
+        return spanish ? edge[index - 13] : edgeEn[index - 13];
+    }
+    return nullptr;
+}
+
+const char* BindingLabel(const Binding& binding, const unlimited_split_screen::PadElements& pad, bool spanish) {
+    using unlimited_split_screen::PadLayout;
+    if (pad.layout == PadLayout::Unknown || binding.device != 0 || binding.index < 0) return nullptr;
+    const auto index = static_cast<unsigned>(binding.index);
+    if (binding.type == BindingType::Button) return ButtonLabel(pad, index, spanish);
+    if (binding.type == BindingType::Pov) {
+        constexpr unsigned sdlDirections[] = {11,14,12,13};
+        constexpr const char* en[] = {"D-pad Up","D-pad Right","D-pad Down","D-pad Left"};
+        constexpr const char* es[] = {"Cruceta arriba","Cruceta der.","Cruceta abajo","Cruceta izq."};
+        return index < 4 && (pad.buttons & (1u << sdlDirections[index])) ? (spanish ? es[index] : en[index]) : nullptr;
+    }
+
+    const bool rotation = binding.type == BindingType::RotationLow || binding.type == BindingType::RotationHigh ||
+                          binding.type == BindingType::RotationFull;
+    const bool low = binding.type == BindingType::AxisLow || binding.type == BindingType::RotationLow;
+    const bool full = binding.type == BindingType::AxisFull || binding.type == BindingType::RotationFull;
+    if (!rotation && binding.type != BindingType::AxisLow && binding.type != BindingType::AxisHigh &&
+        binding.type != BindingType::AxisFull) return nullptr;
+    if (index > 2) return nullptr;
+
+    const auto axis = index < 2 ? index + (rotation ? 2 : 0) : (rotation ? 5 : 4);
+    if (!(pad.axes & (1u << axis))) return nullptr;
+    if (axis >= 4) {
+        if (low) return nullptr; // Unlimited's trigger axes are positive-only.
+        const bool xbox = pad.layout == PadLayout::Xbox || pad.layout == PadLayout::Xbox360;
+        return axis == 4 ? (xbox ? "LT" : "L2") : (xbox ? "RT" : "R2");
+    }
+    constexpr const char* sticksEs[][3] = {
+        {"Stick I: izq.","Stick I: der.","Stick I: horiz."},
+        {"Stick I: arriba","Stick I: abajo","Stick I: vert."},
+        {"Stick D: izq.","Stick D: der.","Stick D: horiz."},
+        {"Stick D: arriba","Stick D: abajo","Stick D: vert."},
+    };
+    constexpr const char* sticksEn[][3] = {
+        {"Left stick Left","Left stick Right","Left stick horiz."},
+        {"Left stick Up","Left stick Down","Left stick vert."},
+        {"Right stick Left","Right stick Right","Right stick horiz."},
+        {"Right stick Up","Right stick Down","Right stick vert."},
+    };
+    return (spanish ? sticksEs : sticksEn)[axis][full ? 2 : (low ? 0 : 1)];
+}
+
+void __cdecl WriteBindingLabel(char* target, int type, unsigned action, bool primary) {
+    if (type == 3 && action < 19) {
+        const auto* actions = reinterpret_cast<const ActionEntry*>(imageBase + actionTableRva);
+        const auto spanish = *reinterpret_cast<const int*>(imageBase + 0x4f41c0) == 4;
+        if (const auto* label = BindingLabel(actions[action].joystick[primary ? 0 : 1], bindingElements, spanish)) {
+            std::strcpy(target, label); // The native row reserves 260 bytes.
+            return;
+        }
+    }
+    using Write = void(__cdecl*)(char*, int, unsigned, bool);
+    reinterpret_cast<Write>(imageBase + stockBindingLabelRva)(target, type, action, primary);
+}
+
+void __fastcall RefreshBindingRows(void* menu, void*) {
+    static const bool knownMapper = UsesUnlimitedMapper();
+    bindingMenu = menu;
+    const auto type = *reinterpret_cast<const int*>(static_cast<const std::uint8_t*>(menu) + 0xe4);
+    bindingPadSlot = knownMapper && type == 3 ? MenuVirtualPadSlot() : -1;
+    bindingElements = bindingPadSlot < 0 ? unlimited_split_screen::PadElements{} :
+        unlimited_split_screen::ReadPadElements(bindingPadSlot);
+    reinterpret_cast<void(__thiscall*)(void*)>(imageBase + bindingRowsRva)(menu);
+}
 
 void __fastcall SetControllerDefaults(void* input, void*) {
     using Defaults = void (__thiscall*)(void*);
@@ -116,6 +276,17 @@ struct Branch {
     std::array<std::uint8_t, 5> original;
 };
 
+constexpr Branch menuNameCaller{0x12ac52, {0xe8, 0x09, 0xe0, 0x0f, 0}};
+constexpr Branch bindingLabelCallers[] = {
+    {0x11d45c, {0xe8, 0xcf, 0xad, 0x10, 0}},
+    {0x11d481, {0xe8, 0xaa, 0xad, 0x10, 0}},
+    {0x12ad9b, {0xe8, 0x90, 0xd4, 0x0f, 0}},
+    {0x12adf9, {0xe8, 0x32, 0xd4, 0x0f, 0}},
+};
+constexpr Branch bindingRefreshCallers[] = {
+    {0x12af59, {0xe8, 0x12, 0xfd, 0xff, 0xff}},
+    {0x145f2a, {0xe8, 0x41, 0x4d, 0xfe, 0xff}},
+};
 constexpr Branch defaultsCallers[] = {
     {0x11d702, {0xe8, 0x79, 0xf6, 0x11, 0x00}},
     {0x16e27d, {0xe8, 0xfe, 0xea, 0x0c, 0x00}},
@@ -134,7 +305,91 @@ bool WriteBranch(std::uintptr_t address, const std::array<std::uint8_t, 5>& byte
     return true;
 }
 
+bool WriteCall(const Branch& branch, std::uintptr_t target) {
+    const auto call = imageBase + branch.rva;
+    auto patch = branch.original;
+    const auto displacement = target - (call + patch.size());
+    std::memcpy(patch.data() + 1, &displacement, sizeof displacement);
+    return WriteBranch(call, patch);
+}
+
 } // namespace Detail
+
+inline void ServiceMenuName() {
+    using namespace Detail;
+    if (namedPadSlot < 0 && bindingPadSlot < 0) return;
+    static ULONGLONG next = 0;
+    const auto now = GetTickCount64();
+    if (now < next) return;
+    next = now + 250;
+    auto* frontEnd = *reinterpret_cast<void**>(imageBase + 0x51cadc);
+    if (!frontEnd) return;
+    using Active = bool(__thiscall*)(void*, const char*);
+    using Print = int(__cdecl*)(const char*, std::uint32_t, const char*, ...);
+    const auto active = reinterpret_cast<Active>(imageBase + 0x116b90);
+    constexpr const char* menus[] = {"Options_PC_Controller.fng", "Pause_PC_Controller.fng"};
+    for (const auto* menu : menus) {
+        if (!active(frontEnd, menu)) continue;
+        if (bindingPadSlot >= 0 && bindingMenu &&
+            *reinterpret_cast<const std::uintptr_t*>(bindingMenu) == imageBase + 0x49d234) {
+            const auto elements = unlimited_split_screen::ReadPadElements(bindingPadSlot);
+            if (elements != bindingElements) {
+                bindingElements = elements;
+                // The native refresh rewrites both columns and invalidates the list layout.
+                reinterpret_cast<void(__thiscall*)(void*)>(imageBase + 0x11d410)(bindingMenu);
+            }
+        }
+        if (namedPadSlot < 0) return;
+        const auto name = unlimited_split_screen::ReadPadName(namedPadSlot);
+        if (name != displayedName) {
+            const auto print = reinterpret_cast<Print>(imageBase + 0x1252d0);
+            if (print(menu, deviceNameText, "%s", name.data()) >= 0) displayedName = name;
+        }
+        return;
+    }
+}
+
+inline bool InstallMenuName(HMODULE executable) {
+    using namespace Detail;
+    const auto base = reinterpret_cast<std::uintptr_t>(executable);
+    if (!imageBase || base != imageBase) return false;
+    const auto call = base + menuNameCaller.rva;
+    if (std::memcmp(reinterpret_cast<const void*>(call), menuNameCaller.original.data(), 5) != 0)
+        return false;
+    return WriteCall(menuNameCaller, reinterpret_cast<std::uintptr_t>(&MenuDeviceName));
+}
+
+inline bool InstallBindingLabels() {
+    using namespace Detail;
+    if (!imageBase) return false;
+    struct Patch {
+        const Branch& branch;
+        std::uintptr_t target;
+    };
+    const auto label = reinterpret_cast<std::uintptr_t>(&WriteBindingLabel);
+    const auto refresh = reinterpret_cast<std::uintptr_t>(&RefreshBindingRows);
+    const Patch changes[] = {
+        {bindingLabelCallers[0], label}, {bindingLabelCallers[1], label},
+        {bindingLabelCallers[2], label}, {bindingLabelCallers[3], label},
+        {bindingRefreshCallers[0], refresh}, {bindingRefreshCallers[1], refresh},
+    };
+    for (const auto& patch : changes)
+        if (std::memcmp(reinterpret_cast<const void*>(imageBase + patch.branch.rva),
+                        patch.branch.original.data(), patch.branch.original.size()) != 0) return false;
+
+    std::size_t applied = 0;
+    for (const auto& patch : changes) {
+        if (!WriteCall(patch.branch, patch.target)) {
+            while (applied) {
+                const auto& branch = changes[--applied].branch;
+                WriteBranch(imageBase + branch.rva, branch.original);
+            }
+            return false;
+        }
+        ++applied;
+    }
+    return true;
+}
 
 inline bool Install(HMODULE executable) {
     using namespace Detail;

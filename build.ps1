@@ -1,5 +1,5 @@
 param([string]$OutputFile = (Join-Path $PSScriptRoot 'd3d9.dll'), [string]$XboxGlobal,
-      [string]$XboxMaterials, [string]$XboxBarriers, [string]$XboxPlatformLights, [string]$XboxWorldGlobal)
+      [string]$XboxMaterials, [string]$XboxBarriers, [string]$XboxPlatformLights, [string]$XboxWorldGlobal, [string]$HevcInclude)
 $ErrorActionPreference = 'Stop'
 $toolDir = Split-Path (Get-Command i686-w64-mingw32-windres.exe).Source
 $resource = Join-Path ([IO.Path]::GetTempPath()) ("unlimited-" + [guid]::NewGuid() + ".o")
@@ -34,7 +34,15 @@ try {
     if ($LASTEXITCODE) { throw "Resource compilation failed ($LASTEXITCODE)" }
     $vkInclude = Join-Path $env:VULKAN_SDK 'Include'
     $splitScreen = Join-Path $PSScriptRoot 'third-party/split-screen/main.cpp'
-    & (Join-Path $toolDir 'i686-w64-mingw32-clang++.exe') -std=c++17 -Wall -Wextra -Werror -O2 -static -shared -idirafter $vkInclude (Join-Path $PSScriptRoot 'vram_probe.cpp') (Join-Path $PSScriptRoot 'nfs_discx.cpp') $splitScreen (Join-Path $PSScriptRoot 'd3d9.def') $resource -lgdi32 -lcomctl32 -lole32 -lwindowscodecs -luuid -o $OutputFile
+    $movieOptions = @()
+    if ($HevcInclude) {
+        $headers = (Resolve-Path -LiteralPath $HevcInclude).Path
+        if (-not (Test-Path -LiteralPath (Join-Path $headers 'libavformat/avformat.h') -PathType Leaf)) {
+            throw 'HevcInclude must point to the matching FFmpeg include directory.'
+        }
+        $movieOptions = @('-DUNLIMITED_HEVC', '-isystem', $headers)
+    }
+    & (Join-Path $toolDir 'i686-w64-mingw32-clang++.exe') @movieOptions -std=c++17 -Wall -Wextra -Werror -O2 -static -shared -idirafter $vkInclude (Join-Path $PSScriptRoot 'vram_probe.cpp') (Join-Path $PSScriptRoot 'nfs_discx.cpp') $splitScreen (Join-Path $PSScriptRoot 'd3d9.def') $resource -lgdi32 -lcomctl32 -lole32 -lwindowscodecs -luuid -o $OutputFile
     if ($LASTEXITCODE) { throw "DLL compilation failed ($LASTEXITCODE)" }
 } finally {
     foreach ($file in @($resource, $generated, $effects)) {

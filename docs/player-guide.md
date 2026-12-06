@@ -6,21 +6,25 @@ Unlimited is a community patch for the original Windows PC 1.3 release of Need f
 
 | Situation | Download |
 | --- | --- |
-| You want one installer with the HD interface, DISCX, split screen and Xbox 360 graphics | [Compact installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Compact-Setup.exe) |
+| You want one installer with the HD interface, DISCX, split screen and Xbox 360 graphics | [Compact installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.3/NFSMW-Unlimited-Compact-Setup.exe) |
 | You want the most complete edition, with the 8K texture remaster and Xbox 360 soundtrack | [Full installer on Google Drive](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) |
 | Your Unlimited installation already has the Xbox 360 texture bank | [Console update on Google Drive](https://drive.google.com/drive/folders/1WUDm53be_DnmF_ZuFN-gLeyrhn14AXmC) |
-| You want the Google Drive links and instructions in another language | [Download guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) |
+| You want the Google Drive links and instructions in another language | [Beta.2 download guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) |
 
 The compact installer includes the same console graphics integration and engine sounds as the complete edition. It omits the 8K remaster and Xbox 360 soundtrack. It keeps all seven texture quality choices and uses the installed texture data. The game's original PC soundtrack is used when a compatible console soundtrack bank is unavailable.
 
 ## Install or update
 
 1. Close Most Wanted. Copy `Documents\NFS Most Wanted` and, if present, `Documents\Unlimited Save Recovery` somewhere safe.
-2. Download one installer. To verify the compact installer, run `Get-FileHash .\NFSMW-Unlimited-Compact-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/SHA256SUMS.txt).
+2. Download one installer. To verify the compact installer, run `Get-FileHash .\NFSMW-Unlimited-Compact-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.3/SHA256SUMS.txt).
 3. Run Setup and select the folder containing the supported PC 1.3 `speed.exe`. If you downloaded the Drive guide ZIP, extract it and open the README for your language before downloading an installer.
 4. Launch the game. Select DirectX 9 and enable **Xbox 360 effects** in Video to use the console renderer. Restart after changing the render API, console effects, texture quality or audio output.
 
 Setup retains an existing `NFSMW-Unlimited.ini` and user music. It keeps original copies of replaced files in `UnlimitedCommunity\BeforeUnlimited`. On supported 64-bit Windows, Setup enables Large Address Aware on the verified x86 executable and backs up the original. This allows the 32-bit process up to 4 GB of virtual address space.
+
+## Quick Race difficulty
+
+**Very Hard is experimental.** In supported solo Quick Race events it selects and tunes AI rivals using the player's car and event. The difficulty and balance are still being tuned.
 
 ## Local split screen
 

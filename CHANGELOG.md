@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.0-beta.3
+
+[Compact release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.3)
+
+- Updated the native title gallery with three game artworks, feathered edges, synchronized crossfades and animated pursuit lights.
+- Fixed Enter on the title screen. Keyboard, Xbox and PlayStation prompts follow the active input.
+- Updated controller identification and binding labels, including controller fixes for entering a race.
+- Added **Very Hard (experimental)** to Quick Race. Rival selection, upgrades and AI behaviour vary by car and event while the mode is being tuned.
+- The full setup includes all 69 localized Xbox 360 NTSC VP6 replacements. The installers also include the verified HEVC Spanish EA opening and its decoder.
+
 ## v1.1.0-beta.2
 
 [Downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.2)

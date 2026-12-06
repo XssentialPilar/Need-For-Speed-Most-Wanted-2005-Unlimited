@@ -49,6 +49,33 @@ $consoleInputs = @{
 
 The second command creates `NFSMW-Unlimited-Console-Update.exe` for an existing installation with the Unlimited console texture bank. It carries the runtime, decoder and updated console renderer data. The build reports the specific source record or checksum that prevented staging if an input is incompatible. [Xbox 360 asset inventory and runtime settings](../xbox-360-integration.md)
 
+### Full local build with Xbox 360 NTSC cutscenes
+
+Pass `-NtscMovieBundle` with a directory containing the prepared `MOVIES_HD` folder and its `archivos.json` checksum manifest. The build requires a verified replacement for every original VP6 filename in the source game and checks the SHA-256 of every replacement before compiling.
+
+```powershell
+./installer/build.ps1 @consoleInputs -VerifiedTexturePack 'C:/Assets/UnlimitedTextures.bin' `
+    -NtscMovieBundle 'C:/Assets/Prepared NTSC Cutscenes' -OutputDirectory ./dist/full-ntsc-local
+```
+
+Keep `NFSMW-Unlimited-Setup.exe` and its `-1.bin` payload together, then run Setup. It installs each cutscene into `MOVIES_HD` when the matching filename exists in the installation's original `MOVIES` folder. It skips identical replacements and backs up existing files it replaces. The payload contains the prepared video with the original PC-language audio. Use the upstream terms when distributing the sources or derived packages. [Cutscene preparation and credits](../xbox-360-integration.md#full-hd-cutscenes)
+
+### Packaging an already verified runtime
+
+Use `-VerifiedRuntime` with `-VerifiedRuntimeSha256` to put the same tested `d3d9.dll` in every edition. Pass `-DiscxPayload` to reuse the complete DISCX directory from that installation, including its matching FFmpeg source. `-ScratchDirectory` accepts an existing writable directory on a separate volume. The build removes its temporary staging directory when it finishes.
+
+For the optional HEVC opening, `-HevcBundle` takes a directory with `ealogo_spanish_pal.mp4` and a `codec` folder containing the matching x86 FFmpeg libraries, license, notice, source hash and build recipe. Pair it with a verified HEVC-enabled runtime or pass `-HevcInclude` to build against those libraries. Setup installs the clip for a game directory with the corresponding Spanish VP6 filename.
+
+### HEVC cinematics
+
+Build the runtime with `-HevcInclude` pointing to the headers of the x86 FFmpeg build you will ship. Put the matching libraries in `MOVIES_HEVC/codec`. The decoder loads them only when it finds a cinematic. It checks the library versions against the headers used to compile the runtime.
+
+Use [the minimal FFmpeg build recipe](../renderer-lab/build_hevc_codec.sh) with FFmpeg 8.1.4, Git Bash and LLVM-MinGW to produce the three decoder DLLs. Stage the FFmpeg headers under their library directories in a separate include folder.
+
+Name each MP4 after its localized VP6 counterpart. For example, `MOVIES_HEVC/ealogo_spanish_pal.mp4` pairs with `MOVIES_HD/ealogo_spanish_pal.vp6`. The MP4 supplies one HEVC video track at up to 3840 × 2160 and 120 FPS. Keep the VP6 available for the localized audio, the game's movie lifecycle and compatibility fallback. The MP4 and VP6 durations must agree within 150 ms. Put the MP4 index at the start of the file when exporting.
+
+The runtime decodes through DXVA2 and draws the frame in the game's D3D9 scene. A missing or unsupported decoder, invalid media or device reset leaves the localized VP6 available. The monitor and the game's presentation cadence determine how many frames can be displayed. `NFSMW-graphics.log` records when the game draws HEVC, falls back or releases the movie.
+
 ## Compact all-in-one installer
 
 Use the same console inputs as the complete build.

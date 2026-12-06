@@ -12,16 +12,23 @@ param(
     [switch]$RuntimeOnly,
     [switch]$Compact,
     [string]$XboxVaultDirectory,
-    [string]$VerifiedTexturePack
+    [string]$VerifiedTexturePack,
+    [string]$NtscMovieBundle,
+    [string]$VerifiedRuntime,
+    [string]$VerifiedRuntimeSha256,
+    [string]$DiscxPayload,
+    [string]$HevcInclude,
+    [string]$HevcBundle,
+    [string]$ScratchDirectory = ([IO.Path]::GetTempPath())
 )
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
 $includeConsoleVault = $XboxAttribulator -or $XboxVaultDirectory
 $includeRemaster = $TextureArchive -or $VerifiedTexturePack
-if ($Compact -and (-not $XboxComplexDirectory -or -not $XboxGlobal -or -not $includeConsoleVault -or
+if ($Compact -and (-not $XboxComplexDirectory -or -not ($XboxGlobal -or $VerifiedRuntime) -or -not $includeConsoleVault -or
                    $RuntimeOnly -or $ConsoleUpdateOnly -or $includeRemaster)) {
-    throw 'Compact setup requires XboxComplexDirectory, XboxGlobal, and either XboxAttribulator or XboxVaultDirectory. It excludes the 8K remaster, RuntimeOnly, and ConsoleUpdateOnly.'
+    throw 'Compact setup requires XboxComplexDirectory, XboxGlobal or a verified console runtime, and either XboxAttribulator or XboxVaultDirectory. It excludes the 8K remaster, RuntimeOnly, and ConsoleUpdateOnly.'
 }
 if ($RuntimeOnly -and $HudGameDirectory) {
     throw 'Use either -RuntimeOnly or -HudGameDirectory.'
@@ -44,6 +51,10 @@ if ($VerifiedTexturePack -and $RuntimeOnly) {
 if ($ConsoleUpdateOnly -and (-not $XboxComplexDirectory -or $RuntimeOnly -or $includeRemaster)) {
     throw 'The console update requires -XboxComplexDirectory and an existing Unlimited installation.'
 }
+if ($NtscMovieBundle -and ($Compact -or $RuntimeOnly -or $ConsoleUpdateOnly -or
+    -not $includeRemaster -or -not $XboxComplexDirectory)) {
+    throw '-NtscMovieBundle requires the full setup with the console pack and 8K remaster.'
+}
 if (-not $RuntimeOnly -and -not $HudGameDirectory) {
     $HudGameDirectory = Join-Path $project 'Juego'
 }
@@ -51,7 +62,15 @@ if (-not $RuntimeOnly -and -not (Test-Path -LiteralPath $HudGameDirectory -PathT
     throw 'The complete installer requires a verified HD game folder. Set -HudGameDirectory to that folder.'
 }
 
-$scratchRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+if (($VerifiedRuntime -and $VerifiedRuntimeSha256 -notmatch '^[0-9a-f]{64}$') -or
+    ($VerifiedRuntimeSha256 -and -not $VerifiedRuntime)) {
+    throw 'Provide -VerifiedRuntime and its SHA-256 together.'
+}
+if ($HevcBundle -and -not ($VerifiedRuntime -or $HevcInclude)) {
+    throw 'The HEVC bundle needs a verified HEVC-enabled runtime or matching -HevcInclude headers.'
+}
+
+$scratchRoot = (Resolve-Path -LiteralPath $ScratchDirectory).Path
 $stage = Join-Path $scratchRoot ('unlimited-installer-' + [Guid]::NewGuid().ToString('N'))
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 [void][IO.Directory]::CreateDirectory($stage)
@@ -79,14 +98,60 @@ try {
         & py.exe -3 (Join-Path $PSScriptRoot 'stage_console_renderer.py') $console (Join-Path $stage 'WorldRenderer')
         if ($LASTEXITCODE) { throw "Console world renderer staging failed ($LASTEXITCODE)" }
     }
-    & (Join-Path $project 'build.ps1') -OutputFile (Join-Path $stage 'd3d9.dll') -XboxGlobal $XboxGlobal -XboxMaterials $materials -XboxBarriers $console -XboxPlatformLights $platformLights -XboxWorldGlobal $worldGlobal
-    & (Join-Path $project 'third-party/discx-codec/build.ps1') -Destination $stage
+    $runtime = Join-Path $stage 'd3d9.dll'
+    if ($VerifiedRuntime) {
+        Copy-Item -LiteralPath $VerifiedRuntime -Destination $runtime
+        if ((Get-FileHash -LiteralPath $runtime).Hash -ne $VerifiedRuntimeSha256) {
+            throw 'The staged runtime does not match the requested SHA-256.'
+        }
+    } else {
+        & (Join-Path $project 'build.ps1') -OutputFile $runtime -XboxGlobal $XboxGlobal -XboxMaterials $materials -XboxBarriers $console -XboxPlatformLights $platformLights -XboxWorldGlobal $worldGlobal -HevcInclude $HevcInclude
+    }
+    if ($DiscxPayload) {
+        $discxSource = (Resolve-Path -LiteralPath $DiscxPayload).Path
+        $discxDir = Join-Path $stage 'Discx'
+        $sourceArchive = 'Source/ffmpeg-6.1.6.tar.xz'
+        foreach ($file in @('UnlimitedDiscx.dll', 'FFmpeg-LGPL-2.1.txt', 'FFmpeg-Notice.md',
+                            'Source/codec.cpp', 'Source/codec.hpp', 'Source/build.ps1',
+                            'Source/build-ffmpeg.sh', $sourceArchive)) {
+            $source = Join-Path $discxSource $file
+            $target = Join-Path $discxDir $file
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+            Copy-Item -LiteralPath $source -Destination $target
+        }
+        if ((Get-FileHash -LiteralPath (Join-Path $discxDir $sourceArchive)).Hash -ne
+            'D4FCB164028DD3BEEE5D92C0AC72E46AAC6973C75EA12DC14DE07BF8F407370A') {
+            throw 'The staged DISCX source archive does not match the verified FFmpeg release.'
+        }
+    } else {
+        & (Join-Path $project 'third-party/discx-codec/build.ps1') -Destination $stage
+    }
     $setupDll = Join-Path $stage 'unlimited-setup-private.dll'
     & i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $PSScriptRoot 'setup_private.c') (Join-Path $PSScriptRoot 'setup_private.def') -lkernel32 -lbcrypt -o $setupDll
     if ($LASTEXITCODE) { throw "Setup DLL compilation failed ($LASTEXITCODE)" }
 
     if (-not $ConsoleUpdateOnly -and -not (Test-Path -LiteralPath (Join-Path $LegacyUcrt 'ucrtbase.dll') -PathType Leaf)) { throw "Missing the Windows SDK x86 UCRT redistributable: $LegacyUcrt" }
     $defines = @("/DBuildPayload=$stage", "/DLegacyUcrt=$LegacyUcrt")
+    if ($HevcBundle) {
+        $hevcRoot = (Resolve-Path -LiteralPath $HevcBundle).Path
+        $hevcTarget = Join-Path $stage 'MOVIES_HEVC'
+        $approvedFiles = @(
+            'ealogo_spanish_pal.mp4',
+            'codec/avcodec-62.dll',
+            'codec/avformat-62.dll',
+            'codec/avutil-60.dll',
+            'codec/COPYING.LGPLv2.1',
+            'codec/FFmpeg-NOTICE.txt',
+            'codec/FFmpeg-source.sha256',
+            'codec/build_hevc_codec.sh'
+        )
+        foreach ($file in $approvedFiles) {
+            $target = Join-Path $hevcTarget $file
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+            Copy-Item -LiteralPath (Join-Path $hevcRoot $file) -Destination $target
+        }
+        $defines += '/DEmbeddedHevcOpening'
+    }
     $filename = 'NFSMW-Unlimited-Setup.exe'
     if ($ConsoleUpdateOnly) {
         $defines += '/DConsoleUpdateOnly'
@@ -121,6 +186,40 @@ try {
         $include = Join-Path $stage 'EmbeddedHudPayload.iss'
         [IO.File]::WriteAllLines($include, [string[]]$entries, [Text.UTF8Encoding]::new($true))
         $defines += "/DEmbeddedHudPayload=$include"
+    }
+    if ($NtscMovieBundle) {
+        $bundle = (Resolve-Path -LiteralPath $NtscMovieBundle).Path
+        $movieSource = Join-Path $bundle 'MOVIES_HD'
+        $movieManifest = Get-Content -LiteralPath (Join-Path $bundle 'archivos.json') -Raw | ConvertFrom-Json
+        $originals = Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'MOVIES') -File -Filter '*.vp6'
+        $remaining = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($original in $originals) {
+            [void]$remaining.Add($original.Name)
+        }
+        if ($remaining.Count -eq 0) { throw 'The source game has no original cutscenes.' }
+        $movieSources = @{}
+        $movieEntries = foreach ($movie in ($movieManifest.movies | Sort-Object name)) {
+            if ($movie.name -notmatch '^[a-z0-9_]+_(pal|ntsc)\.vp6$' -or
+                $movie.sha256 -notmatch '^[0-9a-f]{64}$' -or -not $remaining.Remove($movie.name)) {
+                throw "Unexpected or duplicate NTSC cutscene entry: $($movie.name)"
+            }
+            $moviePath = Join-Path $movieSource $movie.name
+            if ((Get-FileHash -LiteralPath $moviePath).Hash -ne $movie.sha256) {
+                throw "NTSC cutscene checksum mismatch: $($movie.name)"
+            }
+            # The same checked bytes can serve different localized filenames.
+            if (-not $movieSources.ContainsKey($movie.sha256)) {
+                $movieSources[$movie.sha256] = $moviePath
+            }
+            'Source: "{0}"; DestDir: "{{app}}\MOVIES_HD"; DestName: "{1}"; Flags: ignoreversion nocompression; Check: NeedsEmbeddedMovie(''{1}'', ''{2}''); BeforeInstall: BackupOriginal(''MOVIES_HD\{1}'')' -f $movieSources[$movie.sha256], $movie.name, $movie.sha256
+        }
+        if ($remaining.Count) {
+            throw "The NTSC bundle lacks localizations from the source game: $(@($remaining) -join ', ')"
+        }
+        $movieInclude = Join-Path $stage 'EmbeddedNtscMovies.iss'
+        [IO.File]::WriteAllLines($movieInclude, [string[]]$movieEntries, [Text.UTF8Encoding]::new($true))
+        $defines += "/DEmbeddedNtscMovies=$movieInclude"
+        Write-Output "Verified NTSC cutscenes: $($movieEntries.Count)"
     }
     if ($includeRemaster) {
         $textureTarget = Join-Path $stage 'UnlimitedTextures.bin'

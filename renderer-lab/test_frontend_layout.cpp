@@ -88,6 +88,54 @@ void SendRow(unsigned hash, unsigned format, const std::uint16_t* text = testStr
              !std::memcmp(&source,&original,sizeof(source));
 }
 
+bool RunSplashLayouts() {
+    constexpr unsigned sizes[][2]{
+        {320,240},{1280,1024},{1920,1080},{1920,1200},{3440,1440},{5120,1440},
+        {1024,1024},{1080,1920},{160,1600},{1600,160},{1,10000},{10000,1}
+    };
+    constexpr float artRatios[]{2.0f,referenceAspect};
+    for (const auto& size:sizes) {
+        const auto aspect=MakeAspectLayout(size[0],size[1]);
+        for (const float artRatio:artRatios) {
+            const auto frame=FitSplashFrame(aspect,artRatio);
+            const auto inside=[&](const SplashRect& rect) {
+                return rect.Width()>0 && rect.Height()>0 &&
+                    rect.left>=frame.viewport.left && rect.right<=frame.viewport.right &&
+                    rect.top>=frame.viewport.top && rect.bottom<=frame.viewport.bottom;
+            };
+            const auto decor=FitSplashDecor(frame);
+            const auto feather=FitSplashFeather(frame.picture);
+            const auto ordered=[](const auto& axis) {
+                return axis[0]<axis[1] && axis[1]<axis[2] && axis[2]<axis[3];
+            };
+            if (!ordered(feather.x) || !ordered(feather.y) ||
+                feather.x.front()!=frame.picture.left || feather.x.back()!=frame.picture.right ||
+                feather.y.front()!=frame.picture.top || feather.y.back()!=frame.picture.bottom ||
+                !inside(decor.headerInk) || !inside(decor.footerInk) ||
+                frame.promptY-8<decor.footerInk.top || frame.copyrightY+5>decor.footerInk.bottom) return false;
+            if (aspect.aspect>=1.3f && decor.tag.Width()>=30 &&
+                (!inside(decor.tag) || !inside(decor.shield) ||
+                 decor.tag.right>=decor.footerInk.left || decor.shield.left<=decor.footerInk.right ||
+                 decor.tag.top<frame.picture.bottom || decor.shield.top<frame.picture.bottom ||
+                 std::fabs(decor.tag.Width()-decor.tag.Height())>.001f ||
+                 std::fabs(decor.shield.Width()-decor.shield.Height())>.001f)) return false;
+            if (!inside(frame.picture) || !inside(frame.logo) ||
+                std::fabs(frame.picture.Width()/frame.picture.Height()-artRatio)>.001f ||
+                std::fabs(frame.logo.Width()/frame.logo.Height()-4.0f)>.001f ||
+                frame.promptY-8 < frame.picture.bottom ||
+                frame.copyrightY-5 < frame.promptY+8 ||
+                frame.copyrightY+5 > frame.viewport.bottom ||
+                frame.brandY-6 < frame.viewport.top ||
+                frame.brandY+6 > frame.picture.bottom) return false;
+            if (aspect.aspect<1.3f && frame.logo.bottom>frame.picture.top) return false;
+            if (aspect.aspect>=1.3f && (frame.logo.left<frame.picture.left ||
+                frame.logo.right>frame.picture.right || frame.logo.top<frame.picture.top ||
+                frame.logo.bottom+17>frame.picture.bottom)) return false;
+        }
+    }
+    std::puts("Splash: 24 layout cases, texture proportions, feather bounds and complete decorative sprites: PASS");
+    return true;
+}
 bool RunRows() {
     identity._11=identity._22=identity._33=identity._44=1;
     GameValue<void*>(0x51cfac)=frontend.data(); GameValue<void*>(0x51cfa0)=pool.data();
@@ -162,7 +210,7 @@ bool RunRows() {
 
 int main() {
     if (!LoadRetail(L"Juego/speed.exe")) { std::puts("Retail hook fixture unavailable"); return 2; }
-    const bool ok=RunRows();
+    const bool ok=RunRows() && RunSplashLayouts();
     VirtualFree(engine,0,MEM_RELEASE); engine=nullptr;
     return ok?0:1;
 }

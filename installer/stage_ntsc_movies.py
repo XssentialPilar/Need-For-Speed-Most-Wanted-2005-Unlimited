@@ -110,24 +110,40 @@ def mux(source, track, output):
           f"{frames * scale / rate:.4f} s video, {samples / sample_rate:.4f} s audio", flush=True)
 
 
-def stage(source, stock, output, match):
+def copy_ntsc_intro(source, output):
+    # The EA HD ident has sound effects timed to its own edit and no localized dialogue.
+    read_sample_rate(source)
+    with source.open("rb") as video:
+        header = pc_header(video, source.stat().st_size, pal=False)
+        video.seek(HEADER.size)
+        with output.open("xb") as destination:
+            destination.write(header)
+            destination.write(video.read())
+    print(f"{output.name}: EA HD ident with original NTSC audio", flush=True)
+
+
+def stage(source, stock, output, match, ealogo_intro=None):
     inputs = []
     for track in sorted(stock.glob("*.vp6")):
         name = STOCK_MOVIE.fullmatch(track.name)
         if not name or (match and name.group("scene") not in match):
             continue
-        video = source / (name.group("scene") + "_english_ntsc.vp6")
+        alternate_intro = ealogo_intro if name.group("scene") == "ealogo" else None
+        video = alternate_intro or source / (name.group("scene") + "_english_ntsc.vp6")
         if not video.is_file():
             raise ValueError(f"no Xbox 360 NTSC video for {track.name}")
         target = output / track.name
         if target.exists():
             raise ValueError(f"output already exists for {track.name}")
-        inputs.append((video, track, target))
+        inputs.append((video, track, target, bool(alternate_intro)))
     if not inputs:
         raise ValueError("no matching retail movies")
     output.mkdir(parents=True, exist_ok=True)
-    for video, track, target in inputs:
-        mux(video, track, target)
+    for video, track, target, alternate_intro in inputs:
+        if alternate_intro:
+            copy_ntsc_intro(video, target)
+        else:
+            mux(video, track, target)
 
 
 if __name__ == "__main__":
@@ -136,5 +152,6 @@ if __name__ == "__main__":
     parser.add_argument("stock", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--scene", action="append", default=[])
+    parser.add_argument("--ealogo-intro", type=Path)
     args = parser.parse_args()
-    stage(args.ntsc, args.stock, args.output, args.scene)
+    stage(args.ntsc, args.stock, args.output, args.scene, args.ealogo_intro)

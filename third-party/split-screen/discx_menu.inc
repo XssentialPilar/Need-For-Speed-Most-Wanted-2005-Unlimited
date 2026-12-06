@@ -395,6 +395,7 @@ static LRESULT CALLBACK DiscWindowEvents(HWND window, UINT message, WPARAM wpara
         if (UnlimitedScrollVideoOptions(GET_WHEEL_DELTA_WPARAM(wparam))) return 0;
         break;
     case WM_LBUTTONDOWN:
+        UnlimitedPadPrompts::NotifyKeyboard();
         if (g_discxOpen) g_discxMouseDown = true;
         break;
     case WM_LBUTTONUP:
@@ -405,6 +406,9 @@ static LRESULT CALLBACK DiscWindowEvents(HWND window, UINT message, WPARAM wpara
         g_discxMouseDown = false;
         break;
     case WM_KEYDOWN:
+        if (!(lparam & (1L << 30))) UnlimitedPadPrompts::NotifyKeyboard();
+        if (wparam == VK_RETURN && UnlimitedPadPrompts::HandleSplashEnter((lparam & (1L << 30)) != 0))
+            return 0;
         if (g_discxOpen && wparam == VK_ESCAPE) {
             if ((lparam & (1L << 30)) == 0) g_discxInput.back = true;
             return 0;

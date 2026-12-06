@@ -1,6 +1,10 @@
 #pragma once
 #include "renderer-lab/scene_movie_d3d12.hpp"
 #include "renderer-lab/movie_reconstruction_d3d9.hpp"
+#ifdef UNLIMITED_HEVC
+#include "renderer-lab/movie_hevc.hpp"
+#include <chrono>
+#endif
 
 namespace {
 
@@ -16,6 +20,157 @@ bool nativeMovieInstalled = false;
 thread_local const void* nativeFullscreenMovieObject = nullptr;
 thread_local bool drawingFullscreenMovie = false;
 
+#ifdef UNLIMITED_HEVC
+struct HevcRequest {
+    std::wstring path;
+    double legacyDuration = 0;
+};
+
+std::mutex movieRequestMutex;
+HevcRequest nextHevcMovie;
+bool nextHevcPending = false;
+unsigned hevcDraws = 0;
+double hevcOpenMs = 0.0;
+thread_local float movieUvScaleU = 1.0f, movieUvScaleV = 1.0f;
+std::unique_ptr<movie_hevc::DecoderApi> hevcApi;
+std::unique_ptr<movie_hevc::Movie> hevcMovie;
+using MovieClock = std::chrono::steady_clock;
+MovieClock::time_point hevcStart, hevcLastDraw;
+HevcRequest currentHevcMovie;
+
+std::wstring HevcDirectory() {
+    wchar_t path[MAX_PATH]{};
+    const DWORD size = GetModuleFileNameW(engine, path, MAX_PATH);
+    auto* slash = size && size < MAX_PATH ? std::wcsrchr(path, L'\\') : nullptr;
+    if (!slash) return {};
+    slash[1] = 0;
+    return std::wstring(path) + L"MOVIES_HEVC\\";
+}
+
+void PrepareGameHevc() {
+    if (hevcApi || !nativeMovieInstalled) return;
+    const auto directory = HevcDirectory();
+    if (directory.empty()) return;
+    WIN32_FIND_DATAW candidate{};
+    const auto files = FindFirstFileW((directory + L"*.mp4").c_str(), &candidate);
+    if (files == INVALID_HANDLE_VALUE) return;
+    FindClose(files);
+    try {
+        const auto start = MovieClock::now();
+        hevcApi = std::make_unique<movie_hevc::DecoderApi>(directory + L"codec");
+        if (LogFile log; log.file) std::fprintf(log.file,
+            "Movie: HEVC codecs initialized before playback (%.1f ms)\n",
+            std::chrono::duration<double, std::milli>(MovieClock::now() - start).count());
+    } catch (const std::exception& error) {
+        if (LogFile log; log.file) std::fprintf(log.file, "Movie: HEVC initialization unavailable: %s\n", error.what());
+    }
+}
+
+void CloseGameHevc() {
+    if (hevcMovie) {
+        if (LogFile log; log.file) std::fprintf(log.file,
+            "Movie: HEVC released (%u decoded, %u updated, %u drawn, opened in %.1f ms)\n",
+            hevcMovie->DecodedFrames(), hevcMovie->PresentedFrames(), hevcDraws, hevcOpenMs);
+    }
+    hevcMovie.reset();
+    currentHevcMovie = {};
+}
+
+void ResetGameHevc() {
+    {
+        std::lock_guard<std::mutex> lock(movieRequestMutex);
+        nextHevcMovie = {};
+        nextHevcPending = false;
+    }
+    CloseGameHevc();
+}
+
+void ExpireGameHevc() {
+    if (hevcMovie && MovieClock::now() - hevcLastDraw > std::chrono::seconds(2))
+        CloseGameHevc();
+}
+
+void StartGameHevcClock() {
+    HevcRequest request;
+    {
+        std::lock_guard<std::mutex> lock(movieRequestMutex);
+        if (!nextHevcPending) return;
+        nextHevcPending = false;
+        std::swap(request, nextHevcMovie);
+    }
+    CloseGameHevc();
+    currentHevcMovie = std::move(request);
+    hevcDraws = 0;
+    hevcOpenMs = 0.0;
+    hevcStart = MovieClock::now();
+}
+
+void StepGameHevc(IDirect3DDevice9* device) {
+    if (!device || currentHevcMovie.path.empty()) return;
+    const auto now = MovieClock::now();
+    try {
+        if (!hevcMovie) {
+            if (!hevcApi) hevcApi = std::make_unique<movie_hevc::DecoderApi>(HevcDirectory() + L"codec");
+            auto movie = std::make_unique<movie_hevc::Movie>(*hevcApi);
+            movie->Open(currentHevcMovie.path, device, currentHevcMovie.legacyDuration);
+            movie->Advance(device, 0);
+            if (!movie->Texture()) throw std::runtime_error("First HEVC frame unavailable");
+            if (LogFile log; log.file) std::fprintf(log.file,
+                "Movie: HEVC DXVA2 %ux%u opened (%ls)\n",
+                movie->Width(), movie->Height(), currentHevcMovie.path.c_str());
+            hevcMovie = std::move(movie);
+            hevcOpenMs = std::chrono::duration<double, std::milli>(MovieClock::now() - now).count();
+        } else {
+            hevcMovie->Advance(device, std::chrono::duration<double>(now - hevcStart).count());
+        }
+        hevcLastDraw = now;
+    } catch (const std::exception& error) {
+        if (LogFile log; log.file) std::fprintf(log.file, "Movie: HEVC fallback: %s\n", error.what());
+        CloseGameHevc();
+    }
+}
+
+bool DrawGameHevc(IDirect3DDevice9* device, IDirect3DTexture9* legacy, D3DPRIMITIVETYPE type,
+                  UINT count, const void* vertices, UINT stride, float uScale, float vScale,
+                  HRESULT& result) {
+    if (!hevcMovie || !hevcMovie->Texture() || !legacy || !vertices ||
+        type != D3DPT_TRIANGLEFAN || count != 2 || stride != sizeof(scene_movie::Vertex)) return false;
+    movie_pass::Com<IDirect3DBaseTexture9> previous;
+    if (FAILED(device->GetTexture(0, previous.Put())) || previous.Get() != legacy) return false;
+
+    std::array<scene_movie::Vertex, 4> quad{};
+    std::memcpy(quad.data(), vertices, sizeof(quad));
+    for (auto& vertex : quad) {
+        vertex.uv[0] *= uScale;
+        // The retail quad samples bottom-up VP6 rows. DXVA2 supplies top-down rows.
+        vertex.uv[1] = 1.0f - vertex.uv[1] * vScale;
+    }
+    result = device->SetTexture(0, hevcMovie->Texture());
+    if (SUCCEEDED(result)) {
+        result = device->DrawPrimitiveUP(type, count, quad.data(), stride);
+        const auto restore = device->SetTexture(0, previous.Get());
+        if (FAILED(restore)) {
+            result = restore;
+            return true;
+        }
+    }
+    if (FAILED(result)) {
+        if (LogFile log; log.file) std::fprintf(log.file,
+            "Movie: HEVC drawing fallback (HRESULT=%08lx)\n", static_cast<unsigned long>(result));
+        CloseGameHevc();
+        return false;
+    }
+    if (++hevcDraws == 1) {
+        if (LogFile log; log.file) std::fputs("Movie: HEVC frame drawn by the game\n", log.file);
+    }
+    return true;
+}
+#else
+void PrepareGameHevc() {}
+void ResetGameHevc() {}
+void ExpireGameHevc() {}
+#endif
+
 void __fastcall RenderMovieObjects(void* object, void*) {
     const bool previous = drawingFullscreenMovie;
     drawingFullscreenMovie = object && object == nativeFullscreenMovieObject;
@@ -28,6 +183,14 @@ HRESULT WINAPI DrawMovieFan(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UIN
                             const void* vertices, UINT stride) {
     if (drawingFullscreenMovie) {
         auto* texture = GameValue<IDirect3DTexture9*>(movieTextureRva);
+#ifdef UNLIMITED_HEVC
+        HRESULT hevcResult{};
+        if (DrawGameHevc(device, texture, type, count, vertices, stride,
+                         movieUvScaleU, movieUvScaleV, hevcResult)) {
+            lastMovieApi.store(9);
+            return hevcResult;
+        }
+#endif
         if (nativePassesActive && nativeMoviePass.Draw(device, texture, type, count, vertices, stride)) {
             lastMovieApi.store(nativePassesAtStartup);
             return D3D_OK;
@@ -106,8 +269,17 @@ void __fastcall DrawMovieQuad(const std::uint8_t* object, void*, float x0, float
         // Stock VP6 is anamorphic. Retain the complete authored frame, including
         // any embedded letterbox. Square-pixel HD and FHD replacements use their own ratio.
         const bool stockFrame = size.width == 1024 && size.height == 512;
-        const float pictureAspect = stockFrame ? (fullScreen ? referenceAspect : objectWidth / objectHeight)
+        float pictureAspect = stockFrame ? (fullScreen ? referenceAspect : objectWidth / objectHeight)
                                                 : static_cast<float>(size.width) / size.height;
+#ifdef UNLIMITED_HEVC
+        if (fullScreen && nativeMovieInstalled) {
+            StepGameHevc(GameValue<IDirect3DDevice9*>(0x582bdc));
+            if (hevcMovie && hevcMovie->Texture())
+                pictureAspect = static_cast<float>(hevcMovie->Width()) / hevcMovie->Height();
+            movieUvScaleU = static_cast<float>(allocation.Width) / size.width;
+            movieUvScaleV = static_cast<float>(allocation.Height) / size.height;
+        }
+#endif
         const MovieQuadFit fit = FitMovieQuad(objectWidth, objectHeight, pictureAspect, boxWidth, boxHeight);
         x0 = -fit.halfWidth;
         y0 = -fit.halfHeight;
@@ -152,6 +324,9 @@ void __fastcall UploadMovieFrame(void* player, void*, void*, const void* texture
     auto* storage = GameValue<std::uint8_t*>(movieFrameStorageRva);
     if (!texture || !storage || !textureInfo || !frame) return;
 
+#ifdef UNLIMITED_HEVC
+    StartGameHevcClock();
+#endif
     const auto size = ReadMovieFrameSize(textureInfo);
     const unsigned rowBytes = size.width * 4u;
     std::uint32_t frameBytes, payload;
@@ -177,7 +352,8 @@ void __fastcall UploadMovieFrame(void* player, void*, void*, const void* texture
     texture->UnlockRect(0);
 }
 
-bool ReadMovieContainer(FILE* file, bool pal, bool requireHd, MovieFrameSize& size) {
+bool ReadMovieContainer(FILE* file, bool pal, bool requireHd, MovieFrameSize& size,
+                        double* duration = nullptr) {
     struct Header {
         char magic[4];
         std::uint32_t headerBytes;
@@ -235,19 +411,21 @@ bool ReadMovieContainer(FILE* file, bool pal, bool requireHd, MovieFrameSize& si
         }
         position += chunk.bytes;
     }
-    return videoFrames == header.frames;
+    if (videoFrames != header.frames) return false;
+    if (duration) *duration = static_cast<double>(header.frames) * header.rateDenominator / header.rateNumerator;
+    return true;
 }
 
-bool ReadReplacementMovie(const char* path, bool pal, MovieFrameSize& size) {
+bool ReadReplacementMovie(const char* path, bool pal, MovieFrameSize& size, double* duration) {
     FILE* file = std::fopen(path, "rb");
     if (!file) return false;
-    const bool valid = ReadMovieContainer(file, pal, true, size);
+    const bool valid = ReadMovieContainer(file, pal, true, size, duration);
     std::fclose(file);
     return valid;
 }
 
 bool FindReplacementMovie(const char* path, HMODULE gameModule, IDirect3DDevice9* device,
-                          char (&replacement)[MAX_PATH], MovieFrameSize& size) {
+                          char (&replacement)[MAX_PATH], MovieFrameSize& size, double* duration = nullptr) {
     if (!path) return false;
     const auto* slash = std::strrchr(path, '\\');
     constexpr char folder[] = "MOVIES\\";
@@ -272,7 +450,7 @@ bool FindReplacementMovie(const char* path, HMODULE gameModule, IDirect3DDevice9
     executable[1] = '\0';
     const int written = std::snprintf(replacement, MAX_PATH, "%sMOVIES_HD\\%s", root, filename);
     // The EA stream copies at most 0x103 bytes, including the terminator.
-    if (written <= 0 || written >= 0x103 || !ReadReplacementMovie(replacement, pal, size)) return false;
+    if (written <= 0 || written >= 0x103 || !ReadReplacementMovie(replacement, pal, size, duration)) return false;
     if (device) {
         D3DCAPS9 caps{};
         if (FAILED(device->GetDeviceCaps(&caps)) || caps.MaxTextureWidth < size.width ||
@@ -280,6 +458,31 @@ bool FindReplacementMovie(const char* path, HMODULE gameModule, IDirect3DDevice9
     }
     return true;
 }
+
+
+#ifdef UNLIMITED_HEVC
+void QueueGameHevc(const char* filename, double duration) {
+    HevcRequest request;
+    const auto* slash = filename ? std::strrchr(filename, '\\') : nullptr;
+    const char* leaf = slash ? slash + 1 : nullptr;
+    if (duration > 0 && leaf && std::strlen(leaf) > 4 && std::strlen(leaf) <= 100 &&
+        _stricmp(leaf + std::strlen(leaf) - 4, ".vp6") == 0 &&
+        std::strspn(leaf, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_.-") == std::strlen(leaf)) {
+        const auto folder = HevcDirectory();
+        if (!folder.empty()) {
+            const std::wstring stem(leaf, leaf + std::strlen(leaf) - 4);
+            const auto moviePath = folder + stem + L".mp4";
+            const DWORD attrs = GetFileAttributesW(moviePath.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                request = {moviePath, duration};
+            }
+        }
+    }
+    std::lock_guard<std::mutex> lock(movieRequestMutex);
+    nextHevcMovie = std::move(request);
+    nextHevcPending = true;
+}
+#endif
 
 int __cdecl MovieFileExists(const char* filename) {
     const int original = GameFunction<int (__cdecl*)(const char*)>(movieFileExistsOriginal)(filename);
@@ -294,15 +497,23 @@ void* __cdecl OpenMovieStream(void* stream, const char* filename, void* options,
     const auto original = GameFunction<Open>(movieStreamOpenOriginal);
     char replacement[MAX_PATH]{};
     MovieFrameSize size{};
-    if (FindReplacementMovie(filename, engine, GameValue<IDirect3DDevice9*>(0x582bdc), replacement, size)) {
+    double duration{};
+    if (FindReplacementMovie(filename, engine, GameValue<IDirect3DDevice9*>(0x582bdc), replacement, size, &duration)) {
         // The stream copies this path into its own fixed-size filename field.
         if (auto* opened = original(stream, replacement, options, flags)) {
             if (LogFile log; log.file) {
                 std::fprintf(log.file, "Movie: %ux%u replacement %s\n", size.width, size.height, filename);
             }
+#ifdef UNLIMITED_HEVC
+            QueueGameHevc(filename, duration);
+#endif
             return opened;
         }
     }
+#ifdef UNLIMITED_HEVC
+    // A UHD sidecar is paired with the matching localized VP6 in MOVIES_HD.
+    QueueGameHevc(filename, 0);
+#endif
     return original(stream, filename, options, flags);
 }
 

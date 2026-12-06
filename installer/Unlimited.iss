@@ -8,9 +8,9 @@
 [Setup]
 AppId=NFSMW-Unlimited
 AppName=Need for Speed Most Wanted 2005 Unlimited
-AppVersion=1.1.0-beta.2
-AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.2
-VersionInfoVersion=1.1.0.2
+AppVersion=1.1.0-beta.3
+AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.3
+VersionInfoVersion=1.1.0.3
 AppPublisher=XssentialPilar
 AppPublisherURL=https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited
 MinVersion=6.1sp1
@@ -18,6 +18,7 @@ DefaultDirName={code:FindGameFolder}
 DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
+InfoBeforeFile=ReleaseNotice.txt
 DirExistsWarning=no
 UsePreviousAppDir=no
 ShowLanguageDialog=yes
@@ -41,7 +42,13 @@ VersionInfoDescription=Unlimited Runtime Setup
 Compression=lzma2/max
 #else
 OutputBaseFilename=NFSMW-Unlimited-Setup
+#ifdef EmbeddedNtscMovies
+VersionInfoDescription=Unlimited Full Setup with Xbox 360 NTSC Cutscenes
+DiskSpanning=yes
+DiskSliceSize=max
+#else
 VersionInfoDescription=Unlimited Setup with HD Interface
+#endif
 Compression=lzma2/fast
 #endif
 SolidCompression=yes
@@ -72,13 +79,21 @@ Source: "upscaled-hud-checksums.tsv"; Flags: dontcopy
 #include EmbeddedHudPayload
 #endif
 #ifdef EmbeddedTextures
+#ifdef EmbeddedNtscMovies
+Source: "{#BuildPayload}\UnlimitedTextures.bin"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak nocompression
+#else
 Source: "{#BuildPayload}\UnlimitedTextures.bin"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak
+#endif
 #endif
 #ifdef EmbeddedConsolePack
 Source: "{#BuildPayload}\UnlimitedXboxTextures.bin"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak
 #ifndef CompactBuild
 Source: "{#BuildPayload}\X3_Music.mpf"; DestDir: "{app}\SOUND\PFDATA"; Flags: ignoreversion
+#ifdef EmbeddedNtscMovies
+Source: "{#BuildPayload}\X3_Music.mus"; DestDir: "{app}\SOUND\PFDATA"; Flags: ignoreversion solidbreak nocompression
+#else
 Source: "{#BuildPayload}\X3_Music.mus"; DestDir: "{app}\SOUND\PFDATA"; Flags: ignoreversion solidbreak
+#endif
 #endif
 Source: "{#BuildPayload}\console-engine-checksums.tsv"; Flags: dontcopy
 Source: "{#BuildPayload}\*.xgin"; Flags: dontcopy
@@ -106,17 +121,32 @@ Source: "{#BuildPayload}\ConsolePlatforms\*.BIN"; DestDir: "{app}\FRONTEND\PLATF
 Source: "{#BuildPayload}\ATTRIBUTE360.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion
 Source: "{#BuildPayload}\ATTRIBX36ALT.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion
 #endif
+#ifdef EmbeddedNtscMovies
+#include EmbeddedNtscMovies
+#endif
+#ifdef EmbeddedHevcOpening
+Source: "{#BuildPayload}\MOVIES_HEVC\ealogo_spanish_pal.mp4"; DestDir: "{app}\MOVIES_HEVC"; Flags: ignoreversion; Check: HasSpanishOpening; BeforeInstall: BackupOriginal('MOVIES_HEVC\ealogo_spanish_pal.mp4')
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\avcodec-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avcodec-62.dll')
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\avformat-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avformat-62.dll')
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\avutil-60.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avutil-60.dll')
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\COPYING.LGPLv2.1"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\FFmpeg-NOTICE.txt"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\FFmpeg-source.sha256"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\build_hevc_codec.sh"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
+#endif
+Source: "ReleaseNotice.txt"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion
 Source: "{#BuildPayload}\d3d9.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: BackupOriginal('d3d9.dll')
 Source: "{#BuildPayload}\Discx\*"; DestDir: "{app}\UnlimitedCommunity\Discx"; Flags: ignoreversion recursesubdirs
 Source: "..\LICENSE"; DestDir: "{app}\UnlimitedCommunity"; DestName: "Unlimited-LICENSE.txt"; Flags: ignoreversion
 Source: "..\third-party\split-screen\LICENSE"; DestDir: "{app}\UnlimitedCommunity"; DestName: "SplitScreen-LICENSE.txt"; Flags: ignoreversion
-#ifndef ConsoleUpdateOnly
 Source: "..\third-party\controllers\dinput8.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: BackupOriginal('dinput8.dll')
 Source: "..\third-party\controllers\Xidi.32.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: BackupOriginal('Xidi.32.dll')
 Source: "..\third-party\controllers\SDL3.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: BackupOriginal('SDL3.dll')
 Source: "..\third-party\controllers\Xidi.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
-Source: "NFSMW-Unlimited.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
+Source: "..\third-party\controllers\MWU_PadPrompts.tpk"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion; BeforeInstall: BackupOriginal('GLOBAL\MWU_PadPrompts.tpk')
 Source: "..\third-party\controllers\Licenses\*.txt"; DestDir: "{app}\UnlimitedCommunity\ControllerLicenses"; Flags: ignoreversion
+#ifndef ConsoleUpdateOnly
+Source: "NFSMW-Unlimited.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\third-party\xenon\NFSMW_XenonEffects.asi"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion
 Source: "..\third-party\xenon\XenonEffects.tpk"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion
 Source: "..\third-party\xenon\NFSMW_XenonEffects.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
@@ -135,6 +165,25 @@ procedure BackupOriginal(FileName: string); forward;
 
 #ifndef ConsoleUpdateOnly
 #include "AssetImport.iss"
+#endif
+
+#ifdef EmbeddedNtscMovies
+function NeedsEmbeddedMovie(Name, ExpectedHash: string): Boolean;
+var
+  GameRoot, Target: string;
+begin
+  GameRoot := AddBackslash(WizardDirValue);
+  Target := GameRoot + 'MOVIES_HD\' + Name;
+  Result := FileExists(GameRoot + 'MOVIES\' + Name) and
+    (CompareText(AssetDigest(Target), ExpectedHash) <> 0);
+end;
+#endif
+
+#ifdef EmbeddedHevcOpening
+function HasSpanishOpening: Boolean;
+begin
+  Result := FileExists(AddBackslash(WizardDirValue) + 'MOVIES\ealogo_spanish_pal.vp6');
+end;
 #endif
 
 function FindGameFolder(Param: string): string;
@@ -191,6 +240,6 @@ begin
   BackupDir := AddBackslash(WizardDirValue) + 'UnlimitedCommunity\BeforeUnlimited';
   Backup := AddBackslash(BackupDir) + FileName;
   if FileExists(Backup) then Exit;
-  if not ForceDirectories(BackupDir) or not CopyFile(Original, Backup, True) then
+  if not ForceDirectories(ExtractFileDir(Backup)) or not CopyFile(Original, Backup, True) then
     RaiseException(FmtMessage(CustomMessage('BackupFailed'), [FileName]));
 end;

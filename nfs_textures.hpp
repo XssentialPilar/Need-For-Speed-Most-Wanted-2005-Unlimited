@@ -24,6 +24,7 @@ Quality ChangeQuality(Quality value, int direction) {
 }
 constexpr wchar_t preferenceKey[] = L"TextureQuality";
 constexpr wchar_t resourceName[] = L"GLOBAL\\UnlimitedTextures.bin";
+constexpr wchar_t supplementResourceName[] = L"GLOBAL\\UnlimitedTextureSupplement.bin";
 constexpr wchar_t xboxResourceName[] = L"GLOBAL\\UnlimitedXboxTextures.bin";
 
 struct Header {
@@ -62,6 +63,7 @@ struct TexturePack {
 };
 
 TexturePack remaster;
+TexturePack supplement;
 TexturePack console;
 Quality preference = Quality::Original;
 Quality startup = Quality::Original;
@@ -133,7 +135,10 @@ void OpenPack(TexturePack& pack, const wchar_t* settings, const wchar_t (&name)[
     CloseHandle(file);
 }
 
-void Open(const wchar_t* settings) { OpenPack(remaster, settings, resourceName); }
+void Open(const wchar_t* settings) {
+    OpenPack(remaster, settings, resourceName);
+    OpenPack(supplement, settings, supplementResourceName);
+}
 
 void OpenXbox(const wchar_t* settings) {
     OpenPack(console, settings, xboxResourceName);
@@ -347,7 +352,8 @@ IDirect3DTexture9* CreateOverride(IDirect3DDevice9* device, const D3DSURFACE_DES
                         if (LogFile log; log.file)
                             std::fprintf(log.file, "Texture %08x: GPU=%ux%u mips=%u profile=%u bytes=%u%s\n",
                                          hash, width, height, levels, static_cast<unsigned>(startup), bytes,
-                                         memory ? " Xbox 360 4.2" : pack == &console ? " Xbox 360 pack" : "");
+                                         memory ? " Xbox 360 4.2" : pack == &console ? " Xbox 360 pack" :
+                                         pack == &supplement ? " texture supplement" : "");
                     }
                     return texture;
                 }
@@ -493,7 +499,8 @@ HRESULT WINAPI CreateWorldEffect(IDirect3DDevice9* device, const void* data, UIN
 }
 
 bool InstallEffectDemandHook() {
-    if (!console.count && (!remaster.count || edges[QualityIndex(startup)] < 2048)) return false;
+    if (!console.count && ((!remaster.count && !supplement.count) || edges[QualityIndex(startup)] < 2048))
+        return false;
     const auto module = GetModuleHandleW(L"d3dx9_26.dll");
     if (!module) return false;
     const auto native = reinterpret_cast<CreateEffect>(GetProcAddress(module, "D3DXCreateEffectFromResourceA"));
@@ -593,6 +600,10 @@ bool Upload(IDirect3DDevice9* device, IDirect3DTexture9** destination, std::uint
         (qualityEdge ? Find(remaster.entries.data(), remaster.count, hash) : nullptr);
     if (!found) found = embedded;
     const auto* memory = found && found == embedded ? xboxImage : nullptr;
+    if (!found && qualityEdge) {
+        found = Find(supplement.entries.data(), supplement.count, hash);
+        if (found) pack = &supplement;
+    }
     if (!found) {
         pack = &console;
         found = Find(console.entries.data(), console.count, hash);
