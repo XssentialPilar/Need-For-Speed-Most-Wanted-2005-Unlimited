@@ -23,7 +23,8 @@
 | CaptainTany and the 8K Remade Textures team | 8K Remade Textures V2 supplies the optional remaster used by the full edition. See the [team's project update](https://www.reddit.com/r/needforspeed/comments/1xsyjy4/update_on_8k_textures_for_nfs_mw_2005/). |
 | Aero_ | NFS HD Reflections is a technical reference for rearview and cubemap effects. See [NFS HD Reflections](https://github.com/AeroWidescreen/NFSHDReflections). |
 | R-033 and NFSTools | TexWizard supplies the upstream texture mapping used by the conversion pipeline. Attribulator is a build tool for the optional visual vaults. See [TexWizard](https://github.com/R-033/texwizard) and [Attribulator](https://github.com/NFSTools/Attribulator). |
-| FFmpeg contributors | FFmpeg 6.1.6 provides the decoding libraries used by DISCX under LGPL 2.1 or later. See the [decoder build and source details](third-party/discx-codec/README.md). |
+| FFmpeg contributors | FFmpeg 6.1.6 powers the DISCX audio decoder. FFmpeg 8.1.4 supplies the x86 HEVC cinematic libraries. See the [DISCX source bundle](third-party/discx-codec/README.md) and the [HEVC build recipe](renderer-lab/build_hevc_codec.sh). |
+| AeroWidescreen and the NFS-XtendedInput contributors | Xbox and PlayStation button artwork from the Most Wanted texture pack in NFS-XtendedInput 1.22. See the [bundled attribution and license](third-party/controllers/Licenses/NFS-XtendedInput.txt). |
 | Xidi-SDL, SDL and their dependencies | DirectInput controller support through SDL3. See the [controller credits and versions](third-party/controllers/README.md) and [bundled notices](third-party/controllers/Licenses). |
 
 ## Licensing scope

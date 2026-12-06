@@ -1,5 +1,19 @@
-# Discx audio decoding
+# DISCX audio decoder
 
-DISCX uses unmodified FFmpeg 6.1.6 libraries under the GNU LGPL 2.1 or later. Setup includes the corresponding source archive, build recipe, and LGPL text alongside the replaceable decoder DLL and its adapter source. The adapter links the four FFmpeg libraries into one x86 DLL. Windows loads it when the player opens the music library. [FFmpeg 6.1.6 source](https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz)
+DISCX plays local files through the game's music mixer and displays track metadata and available front-cover art. Put music in `UnlimitedMusic`, then open **Options → DISCX** and refresh the library. [Supported formats and playback controls](../../docs/player-guide.md#discx-and-sound)
 
-Run the PowerShell build script in this directory with a Destination argument to reproduce the decoder and its source bundle. Use LLVM-MinGW and Git for Windows. The recipe enables local audio formats and disables network access, GPL components, and nonfree components.
+## Installed files and source
+
+Setup installs the replaceable x86 decoder `UnlimitedDiscx.dll` under `UnlimitedCommunity/Discx`. The adapter links four FFmpeg 6.1.6 libraries and loads when the player opens the music library. Setup includes the corresponding source archive, adapter, build scripts, and LGPL 2.1 notices. [FFmpeg 6.1.6 source](https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz)
+
+The separate FFmpeg 8.1.4 libraries under `MOVIES_HEVC/codec` serve the HEVC cinematic player. [HEVC build and playback details](../../docs/build.md#hevc-cinematics)
+
+## Build
+
+Run from this directory with PowerShell, Git for Windows, and LLVM-MinGW:
+
+```powershell
+.uild.ps1 -Destination ../../dist/discx-codec
+```
+
+The recipe enables local audio formats and disables networking, GPL components, and nonfree components. The build verifies the FFmpeg source archive before compiling and creates the decoder and source bundle in a `Discx` subdirectory of the destination.

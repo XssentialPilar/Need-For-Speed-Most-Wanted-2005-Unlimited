@@ -1,10 +1,14 @@
-# Native renderer tests
+# Renderer lab
+
+This directory contains tests for video playback, display layout, presentation backends, and shadow shaders in the 32-bit PC 1.3 runtime. [Beta.3 verification](../docs/verification-1.1.0-beta.3.md)
+
+## Standalone presentation tests
 
 The standalone test renders a decoded BGRA frame with custom shaders in DirectX 11, DirectX 12, and Vulkan. It preserves the aspect ratio, fills unused space with black, and compares each RGBA pixel returned by the GPU with the expected result.
 
 All 24 tests passed in a 32-bit process. Each API ran four cases on the RTX 5050 and four on the Radeon 760M. Cases include 4:3, ultrawide, portrait, and a padded 1920 × 1080 input frame rendered to a 1920 × 1200 target. The test also rejects truncated frames.
 
-## Reproduce the test
+### Reproduce the test
 
 Run these commands from `renderer-lab` with PowerShell, 32-bit LLVM-MinGW, and `VULKAN_SDK` set to the SDK directory.
 
@@ -27,13 +31,17 @@ try {
 }
 ```
 
-## Integration with the game
+## Video playback in the game
 
-The standalone cutscene test renders off-screen. In PC 1.3, the FEng cutscene draw call receives a Direct3D 9 texture at executable offset `0x191460`. The game integration reuses textures, upload buffers, and rendering objects between frames.
+The PC 1.3 renderer draws cutscenes through Direct3D 9. The runtime reuses upload and rendering objects between frames. It accepts validated EA VP6 replacements under `MOVIES_HD` and can pair a localized VP6 with an HEVC MP4 in `MOVIES_HEVC`. The MP4 supplies video and the localized VP6 supplies audio and fallback playback.
 
-The executable imports `Direct3DCreate9`, `D3DXCreateEffectFromResourceA`, and `D3DXCreateEffectPool`. Its 31 compiled effects cover areas including car materials, shadows, interface masks, screen filters, particles, rain, sky, and reflections. A complete port needs to preserve their techniques, data, and render state for each API. The available decompilation project's PC tree has four headers and lacks a buildable PC renderer. [Decompilation project](https://github.com/dbalatoni13/nfsmw)
+Beta.3 ships the verified 4K Spanish EA opening. [test_hevc_d3d9.cpp](test_hevc_d3d9.cpp) is a separate GPU decode test that takes a matching codec directory and a 3840 × 2160, 120 FPS MP4. It checks the first three seconds of decoded frames and reads the output texture back from the GPU. The shipped movie retains its own frame rate. [Compatible media, dependencies, and build recipe](../docs/build.md#hevc-cinematics)
 
-The experimental [presentation backends](presentation.md) present the composed game frame and render cutscenes. The engine still uses Direct3D 9 for much of the scene, HUD, and menus.
+The experimental [DirectX 11, DirectX 12, and Vulkan presentation backends](presentation.md) present the composed frame. Much of the game scene, HUD, and menus still runs through Direct3D 9.
+
+## Frontend layout and title-screen tests
+
+[test_frontend_layout.cpp](test_frontend_layout.cpp) checks responsive settings rows and title-screen geometry against a supported PC 1.3 executable fixture. The 24 title layout cases cover different aspect ratios, texture proportions, text and decoration bounds, and the feathered artwork perimeter. The game test also captured the three artworks and an in-progress fade and verified the keyboard and virtual-controller prompts. [Beta.3 verification](../docs/verification-1.1.0-beta.3.md)
 
 ## Porting shadow effects
 

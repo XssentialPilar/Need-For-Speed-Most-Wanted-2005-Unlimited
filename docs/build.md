@@ -7,8 +7,8 @@ Run the commands from the repository root.
 ## Runtime-only development build
 
 ```powershell
-./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/v1.1.0-beta.2
-Get-FileHash ./dist/v1.1.0-beta.2/NFSMW-Unlimited-Runtime-Setup.exe -Algorithm SHA256
+./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/runtime-dev
+Get-FileHash ./dist/runtime-dev/NFSMW-Unlimited-Runtime-Setup.exe -Algorithm SHA256
 ```
 
 The installer includes the x86 runtime, controller helpers, XenonEffects and the replaceable DISCX decoder. FFmpeg is linked into the decoder. The matching source archive, adapter, build scripts and notices are included under `UnlimitedCommunity\Discx`. [Decoder implementation](../third-party/discx-codec/README.md)
@@ -88,9 +88,9 @@ The compact build creates **NFSMW-Unlimited-Compact-Setup.exe**. It works on a s
 
 Setup generates the alternate track archive from the included UPS delta and the verified stock PC stream. It retains an existing alternate archive and logs when an incompatible or missing stock stream prevents generation.
 
-The package omits the 8K remaster and the console soundtrack bank. It retains the texture quality selector. With Xbox 360 effects active, the profiles apply to the available console textures. Higher settings use the largest available mip level up to the existing console cap of 2048 pixels. The original PC soundtrack is used when a compatible console music bank is unavailable. Setup preserves previously installed optional banks.
+The 8K remaster, console soundtrack bank, and embedded NTSC cinematic bundle are Full Edition payloads. The Compact builder supports the separate HEVC opening through `-HevcBundle`, and the installer can import prepared VP6 films. It retains the texture quality selector. With Xbox 360 effects active, the profiles apply to the available console textures. Higher settings use the largest available mip level up to the existing console cap of 2048 pixels. The original PC soundtrack is used when a compatible console music bank is unavailable. Setup preserves previously installed optional banks.
 
-The compact build stores each identical console mip chain once and keeps the full set of texture IDs. It includes the FFmpeg source and the applicable third-party notices.
+The compact build stores each identical console mip chain once and keeps the full set of texture IDs. It includes the DISCX FFmpeg source and bundled third-party notices. The optional HEVC bundle carries its own license, source reference, and build recipe.
 
 ## Verification by area
 
