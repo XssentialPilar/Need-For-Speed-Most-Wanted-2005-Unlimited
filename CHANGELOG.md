@@ -2,12 +2,41 @@
 
 ## v1.1.0-beta.4
 
-- Added independent Bloom and Lens Flare controls in Video. Bloom retains an intense local halo and limits spill across broad bright regions.
-- Lens Flare responds to visible sources with distinct treatments for sun, car lights and tunnel fixtures. Light distance, orientation and occlusion affect the result.
-- Improved vehicle contact shadows and graphics startup handling. Remastered cutscenes use the flat 2D pass.
-- Compact and Console Update share the beta.4 runtime and retain the Xbox and PlayStation prompt fixes, the animated title gallery and the Spanish 4K HEVC opening.
-- The Full Edition includes the 209-file native vehicle remaster, the 8K texture bank, the Xbox 360 soundtrack, and 69 localized NTSC cutscenes. Keep the beta.4 setup EXE and BIN together. [Full Edition on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](docs/checksums/v1.1.0-beta.4-full.txt)
-- Very Hard in Quick Race remains experimental. [Release notes](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4) · [Verification](docs/verification-1.1.0-beta.4.md)
+[GitHub release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4) · [Full Edition on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Verification](docs/verification-1.1.0-beta.4.md)
+
+### Bloom and Lens Flare
+
+- Added independent **Bloom** and **Lens Flare** switches under **Video → Advanced → Advanced effects**. Both default to off, with changes applied in-game and saved in the video preferences.
+- Added a Direct3D 9 camera pass for the PC and compatible Xbox 360 rendering paths. It composites the 3D scene before the rearview mirror and HUD. The pass releases and recreates its resources when the device changes or resets.
+- Bloom uses a soft brightness threshold, three blur scales, and an adaptive filter that reduces spill from broad bright surfaces. Bright lamps and headlights keep a defined halo while the filter limits added glow across skies and reflective roads. The final local intensity setting is approximately 8% higher than the preceding test calibration. When enabled, custom Bloom also reduces the native World360 glare contribution to limit stacking.
+- Lens Flare uses actual scene emitters and depth queries. The sun has its own profile with rays and lens reflections. Headlights, signals, beacons, and tunnel fixtures have separate profiles. Local emitters keep their distance weighting through 18 world units and fade to zero at 65. The sun has a separate visibility calculation.
+- Added positions and half-axes for 846 tunnel luminaires from supported Rockport track data. Fluorescent streaks follow the fixture orientation, and occlusion and brightness checks reduce or suppress the flare when the light is blocked or inactive. [Renderer details and test commands](renderer-lab/README.md#direct3d-9-camera-optics)
+
+### Shadows, reflections, and startup
+
+- Added fractional percentage-closer filtering for recognized world shaders on the verified NVIDIA D24S8 shadow path. Filtered depth samples retain partial edge coverage, and rejected shader replacements fall back to the original effect. The existing shadow quality settings control allocation as before.
+- Reworked the vehicle contact shadow as a live terrain projection. It uses the game's ground samples and fades with separation from the surface. The four enabled shadow levels adjust the shape and softness. Turning shadows off also disables the contact pass.
+- Fixed a startup failure caused by mismatched source and destination sizes during reflection cubemap uploads. The upload now checks each face's dimensions and resamples when needed.
+- Added a Direct3D 9 startup retry on device creation failure. The retry uses one back buffer with standard presentation settings and multisampling disabled. A failed exclusive fullscreen attempt can recover in borderless mode.
+
+### Cutscenes, input, and Quick Race
+
+- The remastered cinematics use the flat 2D presentation. All three packages carry the Spanish 4K HEVC EA opening and decoder. Compatible installations use the localized VP6 for audio and fallback video.
+- This release carries forward the beta.3 animated title gallery, Enter-to-continue fix, and Xbox and PlayStation prompts and binding labels. The interface switches back to keyboard prompts when keyboard input takes over. The beta.3 fix for entering a race with a controller connected is also included. [Controller behavior and coverage](third-party/controllers/README.md)
+- **Very Hard in solo Quick Race remains experimental.** The installer notice explains that rival selection, upgrades, and AI behavior can vary by car and event while difficulty balance is tuned.
+
+### Installers and vehicle remaster
+
+- **Compact Edition (512 MB)** includes the HD interface, Xbox 360 graphics and engine sounds, DISCX, and local split screen in a single EXE. The 8K texture bank, Xbox 360 soundtrack, localized NTSC bundle, and vehicle remaster are supplied by Full Edition. Compact preserves compatible optional content already installed.
+- **Full Edition (9.6 GB)** includes the 8K texture bank, Xbox 360 soundtrack, 69 localized Xbox 360 NTSC VP6 files across 32 scenes, and the native vehicle remaster. Keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` together when installing. [Google Drive files](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](docs/checksums/v1.1.0-beta.4-full.txt)
+- The remaster includes 84 model archives, 82 vehicle texture archives, 42 vinyl archives, and one shared texture archive. The preparation tool retains original texture IDs that lack a compatible replacement. The build verifies stock and replacement SHA-256 values. Setup backs up compatible stock archives and preserves the whole installed vehicle set when a file is missing, redirected, or locally modified.
+- **Console Update (268 MB)** updates the runtime and compatible Xbox 360 renderer files on existing Unlimited installations with the Xbox 360 texture bank. It retains existing settings and optional packs. All three installers share the same tested x86 runtime and report Windows file version `1.1.0.4`. [Installer SHA-256 for Compact and Console Update](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt)
+
+### Verification and installation guides
+
+- The installed game reached the title screen at 1920 × 1200 in Direct3D 9 with both optical effects enabled. In the hardware test, a local red-channel halo gained 88 levels out of 255, up from 82 in the prior calibration. The sampled broad highlight and dark region gained zero, with the same result at 0× and 4× MSAA. Lens Flare tests exercised solar rays, headlights, beacons, directional tubes, and occluded or inactive emitters. An earlier in-game run checked the fluorescent fixtures and the transition to daylight in Camden Tunnel. These results describe the scenes and hardware tested.
+- Installed all three packages into isolated PC 1.3 fixtures. Checked shared runtime and controller assets, HEVC files, all 69 Full Edition movies, and all 209 remastered vehicle archives and their stock backups. A separate Full reinstall preserved a modified vehicle set. The sizes and SHA-256 values of the Full EXE and BIN on Google Drive match the verified package. [Verification report](docs/verification-1.1.0-beta.4.md)
+- Updated the README and player guide to explain the Xbox 360 visual reference and the current package choices. Published installation and download guides in 12 languages with edition-specific links, PowerShell SHA-256 checks, and Full EXE/BIN placement instructions. [Language index](docs/installation/README.md) · [Guide ZIP](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Download-Guide.zip)
 
 ## v1.1.0-beta.3
 
