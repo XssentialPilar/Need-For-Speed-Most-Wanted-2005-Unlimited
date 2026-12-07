@@ -11,7 +11,7 @@ Setup validates the executable and looks for the game's track and global resourc
 | [Compact Edition v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Compact-Setup.exe) | Current GitHub installer for PC 1.3. Includes the beta.4 runtime, HD interface, Xbox 360 graphics and engine sounds, DISCX, local split screen, and the 4K HEVC EA opening for compatible Spanish installations. |
 | [Full Edition v1.1.0-beta.4 on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) | Install all Compact features plus the 8K texture pack, Xbox 360 soundtrack, 69 localized NTSC VP6 cinematics, and the 209-file native vehicle remaster. The setup EXE and matching BIN total 9.6 GB. |
 | [Console Update v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Console-Update.exe) | Updates an existing Unlimited installation with the Xbox 360 texture bank. It keeps installed optional assets and settings. |
-| [Beta.2 setup guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Archived installation instructions for the beta.2 downloads. |
+| [Beta.4 installation guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Download-Guide.zip) | Download links, SHA-256 checks, and installation steps for each package. [Choose a language](installation/README.md) |
 
 All three packages share the beta.4 runtime. Full Edition Setup backs up supported vehicle archives and preserves the existing vehicle set when it finds a missing or locally modified archive.
 
@@ -20,11 +20,28 @@ The Compact installer can update a compatible Full installation to the current C
 ## Install or update
 
 1. Close Most Wanted. Copy `Documents\NFS Most Wanted` and, if present, `Documents\Unlimited Save Recovery` somewhere safe.
-2. Download the files for your edition. For the Full Edition, keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` together in one folder. Run `Get-FileHash -LiteralPath <filename> -Algorithm SHA256` in PowerShell for each downloaded file and compare the result with the matching manifest. [Compact and Console Update SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
+2. Download the files for your edition. For the Full Edition, keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` together in one folder. Compare the SHA-256 value of each downloaded installer file with its matching manifest. [Compact and Console Update SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
 3. Run the installer EXE and select the folder containing the supported PC 1.3 `speed.exe`.
 4. Launch the game. Select DirectX 9 and enable **Xbox 360 effects** in Video to use the console renderer. Restart after changing the render API, console effects, texture quality or audio output.
 
 Setup retains an existing `NFSMW-Unlimited.ini` and user music. It keeps original copies of replaced files in `UnlimitedCommunity\BeforeUnlimited`. On supported 64-bit Windows, Setup enables Large Address Aware on the verified x86 executable and backs up the original. This allows the 32-bit process up to 4 GB of virtual address space.
+
+### Verify the files in PowerShell
+
+Open PowerShell in the download folder and run the command for the package you selected.
+
+```powershell
+# Compact Edition
+Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Compact-Setup.exe' -Algorithm SHA256
+
+# Full Edition
+Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Setup.exe', '.\NFSMW-Unlimited-Setup-1.bin' -Algorithm SHA256
+
+# Console Update
+Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Console-Update.exe' -Algorithm SHA256
+```
+
+If Full Setup asks for a disk or cannot find its data file, check that the BIN has finished downloading, retains its exact filename, and sits next to the matching beta.4 EXE. If a SHA-256 value differs from the manifest, download that file again from the edition's official link. If Setup rejects the game folder, select the installed PC 1.3 directory containing the original game executable and data.
 
 ## Quick Race difficulty
 
