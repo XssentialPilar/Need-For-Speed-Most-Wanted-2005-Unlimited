@@ -83,6 +83,8 @@ XenonEffects comes from the author's `NFSMW_XenonEffects.zip` release, with SHA-
 
 ## Full HD cutscenes
 
+The beta.4 Full Edition includes all 69 localized Xbox 360 NTSC VP6 replacements. Setup installs each one when the matching original filename is present in the game directory. [Full Edition download](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Player guide](docs/player-guide.md#textures-language-and-cutscenes)
+
 Unlimited looks for 1024 × 576, 1280 × 720 and 1920 × 1080 EA VP6 replacements in the game's `MOVIES_HD` folder. Each video must use the filename the game requests for that language and a compatible frame rate. The loader validates the stream before opening it and falls back to the installed cutscene if the replacement is missing or fails validation. The PC player uses the fitted video frame and the real texture dimensions on both the PC and World360 renderers.
 
 The Xbox 360 NTSC set contains 32 scenes at 30 fps, including 28 at 720p and four tutorials at 576p. Use `installer/stage_ntsc_movies.py` with the extracted NTSC folder, the game's original `MOVIES` folder and an empty staging folder. It checks the source video and multiplexes it with the corresponding original PC audio packets. Video, audio, and the local filename retain the identity of their respective sources. A PAL filename can play a validated NTSC replacement at the frame rate declared in its VP6 header.

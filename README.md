@@ -4,7 +4,7 @@
 
 The patch integrates compatible Xbox 360 and remastered assets into the PC game's own loading and rendering systems. It also extends local split screen and adds DISCX, modern display controls, and protection against save corruption.
 
-[Latest Compact release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
+[Latest GitHub release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Full Edition on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
 
 ## What makes Unlimited different
 
@@ -43,16 +43,16 @@ Unlimited requires a compatible installation of **Need for Speed: Most Wanted (2
 | Download | What it installs |
 | --- | --- |
 | [Compact Edition v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Compact-Setup.exe) | Current GitHub installer for PC 1.3. Includes the beta.4 runtime, HD interface, Xbox 360 graphics and engine sounds, DISCX, local split screen, and the 4K HEVC EA opening for compatible Spanish installations. |
-| [Full Edition v1.1.0-beta.2 on Google Drive](https://drive.google.com/drive/folders/1xEiiy1MA_3MCICoZwh2WOgqz5bfkMTJ7) | Older complete bundle. Keep its setup EXE and BIN together. Local beta.4 Full builds can also embed the native vehicle remaster. See the [Full build guide](docs/build.md#full-local-build-with-xbox-360-ntsc-cutscenes). |
+| [Full Edition v1.1.0-beta.4 on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) | The Compact features plus the 8K texture pack, Xbox 360 soundtrack, 69 localized NTSC cinematics, and the 209-file native vehicle remaster. Download the matching setup EXE and BIN together (9.6 GB total). |
 | [Console Update v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Console-Update.exe) | Updates an existing Unlimited installation with the Xbox 360 texture bank. It keeps installed optional assets and settings. |
 | [Beta.2 setup guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Archived localized instructions for the beta.2 downloads. |
 
 1. Close the game and back up your profiles.
-2. Download the edition you need. Use the checksums supplied with that edition. [Installer SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt)
+2. Download the edition you need and verify its files. [Compact and Console Update SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt) · [Full Edition SHA-256](docs/checksums/v1.1.0-beta.4-full.txt)
 3. Run Setup, select the folder containing the supported PC 1.3 `speed.exe`, and launch the game from your usual shortcut.
 4. To use the Xbox 360 world shaders, select **DirectX 9**, enable **Xbox 360 effects** in the Video menu, and restart.
 
-The Compact installer keeps compatible optional assets already installed by the Full Edition. A local beta.4 Full build can include the 8K texture pack, Xbox 360 soundtrack, all 69 localized NTSC VP6 replacements, and the prepared vehicle remaster. Setup backs up replaced files under `UnlimitedCommunity/BeforeUnlimited`. The DirectX 11, DirectX 12, and Vulkan presentation modes are experimental. [Player guide](docs/player-guide.md) · [Release notes](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4)
+The Compact installer keeps compatible optional assets already installed by the Full Edition. Setup backs up replaced files under `UnlimitedCommunity/BeforeUnlimited`. The DirectX 11, DirectX 12, and Vulkan presentation modes are experimental. [Player guide](docs/player-guide.md) · [Release notes](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4)
 
 ## Credits and licensing
 

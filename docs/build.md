@@ -51,6 +51,8 @@ The second command creates `NFSMW-Unlimited-Console-Update.exe` for an existing 
 
 ### Full local build with Xbox 360 NTSC cutscenes
 
+The prepared beta.4 Full Edition is available as a matching setup EXE and BIN. The steps below reproduce the package from compatible local inputs. [Google Drive download](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
+
 Pass `-NtscMovieBundle` with a directory containing the prepared `MOVIES_HD` folder and its `archivos.json` checksum manifest. The build requires a verified replacement for every original VP6 filename in the source game and checks the SHA-256 of every replacement before compiling.
 
 ```powershell

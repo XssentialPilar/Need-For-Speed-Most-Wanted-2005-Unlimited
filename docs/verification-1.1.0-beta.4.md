@@ -1,6 +1,6 @@
 # v1.1.0-beta.4 verification
 
-The Compact, Full local and Console Update installers report file version 1.1.0.4. Each installed the same x86 runtime in a separate supported PC 1.3 fixture. The installed game also reached the title screen at 1920 × 1200 using Direct3D 9 with both optical effects enabled.
+The Compact, Full and Console Update installers report file version 1.1.0.4. Each installed the same x86 runtime in a separate supported PC 1.3 fixture. The installed game also reached the title screen at 1920 × 1200 using Direct3D 9 with both optical effects enabled.
 
 ## Camera effects
 
@@ -14,6 +14,8 @@ The solar test exercised rays and aperture reflections. The vehicle light test c
 | --- | --- |
 | Compact | Verified HD interface files, shared runtime, controller glyphs and bridge, HEVC decoder and Spanish 4K EA opening. |
 | Console Update | Verified shared runtime and controller assets. Preserved the existing configuration, console texture bank and installed VP6 replacement. |
-| Full local | Verified the 8K texture bank, Xbox 360 soundtrack, all 69 localized VP6 replacements and 209 native vehicle archives against their input hashes. Original vehicle backups matched the stock hashes. Reinstalling over a modified vehicle archive preserved the entire installed vehicle set. |
+| Full | Verified the 8K texture bank, Xbox 360 soundtrack, all 69 localized VP6 replacements and 209 native vehicle archives against their input hashes. Original vehicle backups matched the stock hashes. Reinstalling over a modified vehicle archive preserved the entire installed vehicle set. |
+
+The SHA-256 values and file sizes reported by Google Drive for the Full setup EXE and BIN match the tested package. [Full Edition download](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
 
 Every installer displays the experimental notice for Very Hard in Quick Race. Physical controller coverage from earlier builds is documented separately. [Controller verification](../third-party/controllers/README.md) · [Installer inputs](build.md)

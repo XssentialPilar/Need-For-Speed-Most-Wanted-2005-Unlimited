@@ -9,19 +9,19 @@ Setup validates the executable and looks for the game's track and global resourc
 | Download | When to use it |
 | --- | --- |
 | [Compact Edition v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Compact-Setup.exe) | Current GitHub installer for PC 1.3. Includes the beta.4 runtime, HD interface, Xbox 360 graphics and engine sounds, DISCX, local split screen, and the 4K HEVC EA opening for compatible Spanish installations. |
-| [Full Edition v1.1.0-beta.2 on Google Drive](https://drive.google.com/drive/folders/1xEiiy1MA_3MCICoZwh2WOgqz5bfkMTJ7) | Older complete bundle. Keep its setup EXE and BIN together. Local beta.4 Full builds can also embed the native vehicle remaster. See the [Full build guide](build.md#full-local-build-with-xbox-360-ntsc-cutscenes). |
+| [Full Edition v1.1.0-beta.4 on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) | Install all Compact features plus the 8K texture pack, Xbox 360 soundtrack, 69 localized NTSC VP6 cinematics, and the 209-file native vehicle remaster. The setup EXE and matching BIN total 9.6 GB. |
 | [Console Update v1.1.0-beta.4](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Console-Update.exe) | Updates an existing Unlimited installation with the Xbox 360 texture bank. It keeps installed optional assets and settings. |
 | [Beta.2 setup guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.2/NFSMW-Unlimited-Download-Guide.zip) | Archived installation instructions for the beta.2 downloads. |
 
-The Compact and Console Update releases share the beta.4 runtime. A local beta.4 Full build can embed the 8K texture bank, Xbox 360 soundtrack, all 69 localized NTSC VP6 replacements, and the prepared vehicle remaster. Setup backs up supported vehicle archives and preserves the installed vehicle set when it finds a locally modified archive.
+All three packages share the beta.4 runtime. Full Edition Setup backs up supported vehicle archives and preserves the existing vehicle set when it finds a missing or locally modified archive.
 
 The Compact installer can update a compatible Full installation to the current Compact runtime while preserving the existing optional texture bank, soundtrack, and VP6 files. It keeps all seven texture quality choices and uses the assets available in the installation.
 
 ## Install or update
 
 1. Close Most Wanted. Copy `Documents\NFS Most Wanted` and, if present, `Documents\Unlimited Save Recovery` somewhere safe.
-2. Download the files for your edition. To verify the Compact installer, run `Get-FileHash .\NFSMW-Unlimited-Compact-Setup.exe -Algorithm SHA256` in PowerShell and compare the result with [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt).
-3. Run Setup and select the folder containing the supported PC 1.3 `speed.exe`. For the Full Edition, keep the EXE and the BIN together when running Setup.
+2. Download the files for your edition. For the Full Edition, keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` together in one folder. Run `Get-FileHash -LiteralPath <filename> -Algorithm SHA256` in PowerShell for each downloaded file and compare the result with the matching manifest. [Compact and Console Update SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
+3. Run the installer EXE and select the folder containing the supported PC 1.3 `speed.exe`.
 4. Launch the game. Select DirectX 9 and enable **Xbox 360 effects** in Video to use the console renderer. Restart after changing the render API, console effects, texture quality or audio output.
 
 Setup retains an existing `NFSMW-Unlimited.ini` and user music. It keeps original copies of replaced files in `UnlimitedCommunity\BeforeUnlimited`. On supported 64-bit Windows, Setup enables Large Address Aware on the verified x86 executable and backs up the original. This allows the 32-bit process up to 4 GB of virtual address space.
