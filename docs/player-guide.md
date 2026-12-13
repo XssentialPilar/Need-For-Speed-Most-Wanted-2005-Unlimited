@@ -8,22 +8,33 @@ Setup validates the executable and looks for the game's track and global resourc
 
 | Download | When to use it |
 | --- | --- |
+| [Full Edition v1.1.0 (14.22 GB) · Google Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) | Includes Compact plus 8K textures, the Xbox 360 soundtrack, 4K cinematics and 209 vehicle files. Download both the EXE and BIN. |
 | [Compact Edition v1.1.0 (776.66 MB)](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/NFSMW-Unlimited-Compact-Setup.exe) | Current GitHub installer for PC 1.3. Includes the 1.1.0 runtime, HD interface, Xbox 360 graphics and engine sounds, DISCX, local split screen, and the 4K HEVC EA opening for compatible Spanish installations. |
 | [Console Update v1.1.0 (591.13 MB)](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/NFSMW-Unlimited-Console-Update.exe) | Updates an existing Unlimited installation with the Xbox 360 texture bank. It keeps installed optional assets and settings. |
 | [1.1.0 installation guide ZIP, 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/NFSMW-Unlimited-Download-Guide.zip) | Download links, SHA-256 checks, and installation steps for each package. [Choose a language](installation/README.md) |
 
-Both GitHub packages share the 1.1.0 runtime. Full Edition Setup backs up supported vehicle archives and preserves the existing vehicle set when it finds a missing or locally modified archive.
+All three editions share the 1.1.0 runtime. Full Edition Setup backs up supported vehicle archives and preserves the existing vehicle set when it finds a missing or locally modified archive.
 
 The Compact installer can update a compatible Full installation to the current Compact runtime while preserving the existing optional texture bank, soundtrack, and VP6 files. It keeps all seven texture quality choices and uses the assets available in the installation.
 
+### Installing Full from Google Drive
+
+Keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` in the same folder with their original names. Run only the EXE. If the download arrives as one or more ZIP archives, extract them first. Compare each file with the [Full manifest](checksums/v1.1.0-full.txt). The GitHub SHA256SUMS.txt covers Compact and Console Update.
+
+Full installs the optional assets in one pass. You can skip installing Compact first. To keep custom vehicles, back them up before running Setup. If the installer skips the vehicle pack, check its log for missing or modified archives.
+
+### Checking cinematics and audio
+
+The 32 distinct scenes use HEVC video at 3840 × 2160 and 30 FPS. The 69 localized names let the game match scenes to the original movie files. English and Spanish voices depend on the matching files already present in `MOVIES`. Keep `MOVIES_HD` and `MOVIES_HEVC` alongside it. Changing the interface language alone cannot add a missing dub.
+
 ## Controller setup in 1.1.0
 
-Connect your controller before launch. Check the device in Options → Controls, then test steering, throttle and braking in a race. If a mapper exposes a virtual controller, test with one input path at a time. Both installers include the PlayStation fix. Vibration support depends on the device and driver.
+Connect your controller before launch. Check the device in Options → Controls, then test steering, throttle and braking in a race. If a mapper exposes a virtual controller, test with one input path at a time. All three installers include the PlayStation fix. Vibration support depends on the device and driver.
 
 ## Install or update
 
 1. Close Most Wanted. Copy `Documents\NFS Most Wanted` and, if present, `Documents\Unlimited Save Recovery` somewhere safe.
-2. Download the files for your edition. Compare the SHA-256 value of each downloaded installer file with its matching manifest. [Compact and Console Update SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/SHA256SUMS.txt)
+2. Download the files for your edition. Compare the SHA-256 value of each downloaded installer file with its matching manifest. [Full SHA-256](checksums/v1.1.0-full.txt) · [Compact and Console Update SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/SHA256SUMS.txt)
 3. Run the installer EXE and select the folder containing the supported PC 1.3 `speed.exe`.
 4. Launch the game. Select DirectX 9 and enable **Xbox 360 effects** in Video to use the console renderer. Restart after changing the render API, console effects, texture quality or audio output.
 
@@ -60,7 +71,7 @@ In **Quick Race**, select **Custom Race** for one player or use the dedicated sp
 
 With three players, two views appear on top and one below, with one AI opponent. Four players use four quadrants. Tollbooth events support one player. Split-screen Quick Race and Custom Race disable police and Speedbreaker.
 
-The resolution scale in Advanced Effects applies to each pane's scene. The HUD uses the display resolution. Both installers include the Xbox 360 world renderer and its DirectX 9 shader profiles. [Xbox 360 settings](../xbox-360-integration.md)
+The resolution scale in Advanced Effects applies to each pane's scene. The HUD uses the display resolution. All three installers include the Xbox 360 world renderer and its DirectX 9 shader profiles. [Xbox 360 settings](../xbox-360-integration.md)
 
 ## DISCX and sound
 
@@ -108,7 +119,7 @@ Composer=My Composer
 - In **Video → Advanced → Advanced effects → Textures**, choose **Very Low** (256 px), **Low** (512 px), **Medium** (1024 px), **High** (2048 px), **Very High** (4096 px), **Ultra** (8192 px), or **Original** (default), then restart. The pixel limits apply to the remaster in the full edition. The compact edition applies the same menu selections to the assets it has installed. Unlimited chooses smaller mip levels or uses the original resource when memory runs low. [Asset details](../xbox-360-integration.md)
 - Open **Options → Languages** to select an installed language and toggle subtitles. Confirm to reload the interface language in the current session. The patch saves subtitle preferences per language. Spoken cutscene audio comes from the installed movies.
 - The Compact installer can import a prepared folder of compatible 576p, 720p, or 1080p VP6 movies. Select the folder in Setup or pass `/HDMOVIES="C:\Games\HD Movies"`. Setup checks the filenames, frame rates, and packet structure before copying to `MOVIES_HD`. The Full Edition linked above already has the localized NTSC VP6 files.
-- The 1.1.0 installers include a 4K HEVC EA opening when the matching Spanish VP6 exists in the game. The remastered cinematics draw as flat 2D images. Playback uses the localized VP6 for audio and falls back to VP6 video when HEVC is unavailable. [Cutscene requirements](../xbox-360-integration.md#full-hd-cutscenes) · [HEVC playback](build.md#hevc-cinematics)
+- Compact includes a 4K HEVC EA opening when the matching Spanish VP6 exists in the game. The remastered cinematics draw as flat 2D images. Playback uses the localized VP6 for audio and falls back to VP6 video when HEVC is unavailable. [Cutscene requirements](../xbox-360-integration.md#full-hd-cutscenes) · [HEVC playback](build.md#hevc-cinematics)
 - Controller vibration defaults to on when the driver exposes compatible motors. Set `Vibration=0` under `[Controller]` in `NFSMW-Unlimited.ini` to disable it. [Controller support](../third-party/controllers/README.md)
 
 ## Save recovery and problem reports

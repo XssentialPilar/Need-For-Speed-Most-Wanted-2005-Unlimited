@@ -2,11 +2,12 @@
 
 ## v1.1.0 · Stable
 
-[Downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0) · [Installation guides](docs/installation/README.md) · [Verification](docs/verification-1.1.0.md)
+[Full Edition](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [GitHub downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0) · [Installation guides](docs/installation/README.md) · [Verification](docs/verification-1.1.0.md)
 
 - Integrated the SDL3 controller routing fix for PlayStation and other supported gamepads, with refreshed device polling, analog response and rumble adjustments.
 - Updated material occlusion, solar shadow receivers, vehicle lighting, depth handling and scenic blur. Added regression tests for ceiling artifacts, lighting and controller routing.
-- Refreshed the Compact installer and Console Update. Both use the PC 1.3 D3D9 runtime. Native graphics experiments remain in the source lab. Very Hard in solo Quick Race remains experimental.
+- Published Full on Google Drive with 8K textures, 209 vehicle files, the Xbox 360 soundtrack and 32 distinct 4K scenes mapped to 69 localized movie names. [Full checksums](docs/checksums/v1.1.0-full.txt)
+- Refreshed the Compact installer and Console Update. All three editions use the PC 1.3 D3D9 runtime. Native graphics experiments remain in the source lab. Very Hard in solo Quick Race remains experimental.
 
 ## v1.1.0-beta.4
 

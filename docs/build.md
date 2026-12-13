@@ -128,4 +128,6 @@ The repository carries the source and build recipes. Prepare compatible retail d
 
 ## Stable release inputs
 
-The public 1.1.0 builds use installer/build.ps1 with -Compact or -ConsoleUpdateOnly. Supply -MaterialOcclusionPack, -RoadSurfacesPack and -SolarOccluderDirectory from prepared resources and -DiscxPayload for the audio component. Compact also uses -HevcBundle for the localized intro. To reuse a validated runtime, pass -VerifiedRuntime and -VerifiedRuntimeSha256 together. See the installer staging scripts for input validation. Game data, external asset packs and local build outputs are separate from the public source tree.
+[Full 1.1.0](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) ships as an EXE and its matching BIN. The [Full checksums](checksums/v1.1.0-full.txt) identify that pair. The Full build combines the texture bank, vehicle bundle, localized NTSC movies and HEVC bundle. Keep both output files together when testing Setup.
+
+The GitHub 1.1.0 installers use installer/build.ps1 with -Compact or -ConsoleUpdateOnly. Supply -MaterialOcclusionPack, -RoadSurfacesPack and -SolarOccluderDirectory from prepared resources and -DiscxPayload for the audio component. Compact also uses -HevcBundle for the localized intro. To reuse a validated runtime, pass -VerifiedRuntime and -VerifiedRuntimeSha256 together. See the installer staging scripts for input validation. Game data, external asset packs and local build outputs are separate from the public source tree.
