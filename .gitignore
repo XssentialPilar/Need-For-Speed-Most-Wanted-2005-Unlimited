@@ -14,3 +14,7 @@
 /Complex Installation/
 __pycache__/
 *.pyc
+/*.zip
+/*.rar
+/*.7z
+/NFSMW-Unlimited-Setup-*.bin

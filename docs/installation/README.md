@@ -1,6 +1,6 @@
-# Unlimited v1.1.0-beta.4 installation guides
+# Unlimited v1.1.0 installation guides
 
-Choose a language below. The ZIP contains the same guides and Windows shortcuts for downloads and checksums. [Download the 12-language guide ZIP](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Download-Guide.zip)
+Choose a language below. The ZIP contains the same guides and Windows shortcuts for downloads and checksums. [Download the 12-language guide ZIP](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/NFSMW-Unlimited-Download-Guide.zip)
 
 | Language | Guide |
 | --- | --- |
@@ -17,4 +17,4 @@ Choose a language below. The ZIP contains the same guides and Windows shortcuts 
 | Русский | [Загрузка и установка](README.ru.txt) |
 | Svenska | [Nedladdning och installation](README.sv.txt) |
 
-Open the beta.4 release for the Compact Edition and Console Update. The Full Edition is in the separate Google Drive folder. [GitHub downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4) · [Full Edition on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp)
+Open the 1.1.0 release for the Compact Edition and Console Update. [GitHub downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0)

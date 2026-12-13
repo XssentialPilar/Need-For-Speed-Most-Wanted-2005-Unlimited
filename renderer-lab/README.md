@@ -35,15 +35,25 @@ try {
 
 The PC 1.3 renderer draws cutscenes through Direct3D 9. The runtime reuses upload and rendering objects between frames. It accepts validated EA VP6 replacements under `MOVIES_HD` and can pair a localized VP6 with an HEVC MP4 in `MOVIES_HEVC`. The MP4 supplies video and the localized VP6 supplies audio and fallback playback.
 
-Beta.4 retains the verified 4K Spanish EA opening and draws remastered movies in the flat 2D pass. [test_hevc_d3d9.cpp](test_hevc_d3d9.cpp) is a separate GPU decode test that takes a matching codec directory and a 3840 × 2160, 120 FPS MP4. It checks the first three seconds of decoded frames and reads the output texture back from the GPU. The shipped movie retains its own frame rate. [Compatible media, dependencies, and build recipe](../docs/build.md#hevc-cinematics)
+The 4K remastered movies use the selected modern API to draw the HEVC texture without CPU readback. DXVA2 handles decoding and the original VP6 stream supplies audio. [test_hevc_d3d9.cpp](test_hevc_d3d9.cpp) checks the first three seconds of a 3840 × 2160, 120 FPS MP4 using a matching codec directory. [Compatible media, dependencies, and build recipe](../docs/build.md#hevc-cinematics)
 
-The experimental [DirectX 11, DirectX 12, and Vulkan presentation backends](presentation.md) present the composed frame. Much of the game scene, HUD, and menus still runs through Direct3D 9.
+The experimental [DirectX 11, DirectX 12, and Vulkan backends](presentation.md) present the frame and run dedicated passes for cinematics and camera effects. Much of the game scene, HUD, and menus still runs through Direct3D 9.
 
 ## Frontend layout and title-screen tests
 
 [test_frontend_layout.cpp](test_frontend_layout.cpp) checks responsive settings rows and title-screen geometry against a supported PC 1.3 executable fixture. The 24 title layout cases cover different aspect ratios, texture proportions, text and decoration bounds, and the feathered artwork perimeter. The game test also captured the three artworks and an in-progress fade and verified the keyboard and virtual-controller prompts. [Beta.3 verification](../docs/verification-1.1.0-beta.3.md)
 
 ## Direct3D 9 camera optics
+
+The camera treatment projects the engine's world-space camera velocity and uses scene depth to scale the resulting exposure at each pixel. One filter handles normal driving and nitrous, with sample spacing based on the actual pixel travel and weights that reject depth discontinuities. The exposure stays independent of frame rate, tapers around the chase-car focus, and uses a shorter color-guided exposure when readable depth is unavailable. The scene supplies camera velocity, so independently moving objects do not have their own velocity fields. [Camera exposure reconstruction](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-27-motion-blur-post-processing-effect) · [Feature-aware filtering](https://research.nvidia.com/sites/default/files/pubs/2013-11_A-Fast-and/Guertin2013MotionBlur-small.pdf)
+
+Camera treatment and the Direct3D 9 optics can share one capture and final composite. In a synthetic 1920 × 1200 test on the RTX 5050 Laptop GPU, treatment and Bloom took 0.381 ms per frame together and 0.472 ms in separate passes, using the median of three 96-frame GPU timestamp runs. The test also checked 4× MSAA, stationary and moving views, and identical output after rebuilding the effect resources. The 32-bit runtime returned to the course with Xbox 360 color treatment and velocity blur active. [Direct3D 9 timestamp queries](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dquerytype)
+
+## Frame pacing and cubemap updates
+
+The frame limiter preserves fractional clock ticks, adapts its wake margin to normal timer latency, and restarts its deadline after a display transition. The Windows timing APIs are queried on the render thread. [High-resolution waitable timers](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw) · [Performance counter](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
+
+The High reflection comparison alternated full and staggered cubemaps during one moving Rockport session at 1920 × 1200 on the RTX 5050 Laptop GPU, with the Xbox 360 renderer selected and uncapped presentation. Each mode contributed 570 measured frames. Full updates averaged 129.12 FPS with a 10.576 ms p99 frame time. Staggered updates averaged 144.14 FPS with a 9.496 ms p99. This comparison measures the reflection change in one workload, with the same cubemap face resolution, shadows and camera effects.
 
 [optical_effects.hlsl](optical_effects.hlsl) defines the highlight, blur, emitter, flare, and composite passes. The filter preserves local highlight energy while reducing the broad contribution from already bright surfaces. [optical_effects_d3d9.hpp](optical_effects_d3d9.hpp) manages the passes before rearview and HUD rendering. The runtime uses typed lights, depth queries, and the fixture positions and half-axes from compatible Rockport track data. Local emitters fade to zero at 65 world units. The directional sun uses separate visibility and optical response.
 
@@ -64,7 +74,7 @@ try {
 }
 ```
 
-The test measures a compact highlight, a broad uniform highlight, solar rays, headlight streaks, tube orientation, and beacon response. It repeats the intensity checks with 4× MSAA when supported. [Beta.4 verification](../docs/verification-1.1.0-beta.4.md)
+The test measures a compact highlight, a broad uniform highlight, solar rays, headlight streaks, tube orientation, and beacon response. It repeats the intensity checks with 4× MSAA when supported. [1.1.0 verification](../docs/verification-1.1.0.md)
 
 ## Porting shadow effects
 

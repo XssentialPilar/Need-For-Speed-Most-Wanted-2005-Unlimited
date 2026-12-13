@@ -1,8 +1,30 @@
 #include "movie_hevc.hpp"
 
+static bool HasPicture(IDirect3DDevice9* device, movie_hevc::Movie& movie) {
+    using movie_pass::Require;
+    movie_pass::Com<IDirect3DSurface9> output, readback;
+    Require(movie.Texture()->GetSurfaceLevel(0, output.Put()), "Get video output");
+    Require(device->CreateOffscreenPlainSurface(movie.Width(), movie.Height(), D3DFMT_X8R8G8B8,
+            D3DPOOL_SYSTEMMEM, readback.Put(), nullptr), "Create readback");
+    Require(device->GetRenderTargetData(output.Get(), readback.Get()), "Read rendered frame");
+    D3DLOCKED_RECT pixels{};
+    Require(readback->LockRect(&pixels, nullptr, D3DLOCK_READONLY), "Lock readback");
+    unsigned variation = 0;
+    for (unsigned y = movie.Height()/4; y < movie.Height(); y += movie.Height()/4) {
+        const auto* row = static_cast<const DWORD*>(pixels.pBits) + y * pixels.Pitch / sizeof(DWORD);
+        for (unsigned x = 1; x < movie.Width(); ++x) variation += (row[x] & 0xffffff) != (row[x-1] & 0xffffff);
+    }
+    Require(readback->UnlockRect(), "Unlock readback");
+    return variation >= 10;
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc != 3) throw std::runtime_error("Usage: movie_hevc_check <codec directory> <MP4>");
+        if (argc != 3 && argc != 4) throw std::runtime_error("Usage: movie_hevc_check <codec directory> <MP4> [30fps catalog frame count]");
+        const bool catalog = argc == 4;
+        const int frames = catalog ? std::stoi(argv[3]) : 360;
+        if (frames <= 0) throw std::runtime_error("Expected a positive frame count");
+        const double fps = catalog ? 30.0 : 120.0;
         using movie_pass::Com;
         using movie_pass::Require;
         HWND window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 640, 360,
@@ -22,30 +44,22 @@ int wmain(int argc, wchar_t** argv) {
                                   &pp, device.Put()), "Create test device");
         movie_hevc::DecoderApi api(argv[1]);
         movie_hevc::Movie movie(api);
-        movie.Open(argv[2], device.Get(), 3.0);
+        movie.Open(argv[2], device.Get(), frames / fps);
         if (movie.Width() != 3840 || movie.Height() != 2160)
             throw std::runtime_error("Unexpected movie dimensions");
         const auto start = GetTickCount64();
-        for (int i = 0; i < 360; ++i) {
+        bool picture = false;
+        for (int i = 0; i < frames; ++i) {
             Require(device->BeginScene(), "BeginScene");
-            movie.Advance(device.Get(), i / 120.0);
+            movie.Advance(device.Get(), i / fps);
             Require(device->EndScene(), "EndScene");
             if (movie.DecodedFrames() != static_cast<unsigned>(i + 1) || !movie.Texture())
                 throw std::runtime_error("Playback missed a due frame");
+            if (catalog && !picture && (i == frames/4 || i == frames/2 || i == 3*frames/4))
+                picture = HasPicture(device.Get(), movie);
         }
-        Com<IDirect3DSurface9> output, readback;
-        Require(movie.Texture()->GetSurfaceLevel(0, output.Put()), "Get video output");
-        Require(device->CreateOffscreenPlainSurface(movie.Width(), movie.Height(), D3DFMT_X8R8G8B8,
-                D3DPOOL_SYSTEMMEM, readback.Put(), nullptr), "Create readback");
-        Require(device->GetRenderTargetData(output.Get(), readback.Get()), "Read rendered frame");
-        D3DLOCKED_RECT pixels{};
-        Require(readback->LockRect(&pixels, nullptr, D3DLOCK_READONLY), "Lock readback");
-        unsigned variation = 0;
-        const auto* row = static_cast<const std::uint8_t*>(pixels.pBits) + pixels.Pitch * 1080;
-        for (unsigned x = 4; x < 3840 * 4; x += 4) variation += row[x] != row[x-4];
-        Require(readback->UnlockRect(), "Unlock readback");
-        if (variation < 10) throw std::runtime_error("Unexpected flat video output");
-        std::printf("PASS: %u x %u, %u decoded, %u converted, %llu ms with final GPU readback\n",
+        if (!picture && !HasPicture(device.Get(),movie)) throw std::runtime_error("Unexpected flat video output");
+        std::printf("PASS: %u x %u, %u decoded, %u converted, %llu ms with GPU readback\n",
                     movie.Width(), movie.Height(), movie.DecodedFrames(), movie.PresentedFrames(),
                     static_cast<unsigned long long>(GetTickCount64() - start));
         return 0;
@@ -54,3 +68,4 @@ int wmain(int argc, wchar_t** argv) {
         return 1;
     }
 }
+

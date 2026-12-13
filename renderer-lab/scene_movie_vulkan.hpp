@@ -1,6 +1,7 @@
 #pragma once
 #include "scene_movie_vk_composite.hpp"
 #include "scene_movie_vk_shared.hpp"
+#include "scene_movie_surface.hpp"
 
 namespace scene_movie {
 #include "scene_movie_vulkan_shaders.inc"
@@ -27,7 +28,12 @@ class GpuVk {
         VkFence completed{};
         Buffer vertices{},uniform{},upload{};
         size_t capacity{};
+        unsigned filmIndex=UINT_MAX;
         bool submitted{},used{};
+    };
+    struct SharedFilm {
+        Com<ID3D12Resource> resource;
+        Image image{};
     };
 public:
     explicit GpuVk(ID3D12Device* device) : target(device),ctx(device),vk(ctx.vk) {
@@ -36,26 +42,32 @@ public:
     ~GpuVk() { Destroy(); }
     ID3D12Device* Device() const { return target.Device(); }
     UINT64 uploads{};
+    UINT64 GpuCopyCount() const {return relay?relay->CopyCount():0;}
     bool Draw(scene_hud::Interop* interop,IDirect3DSurface9* surface,const D3DSURFACE_DESC& desc,const State& s,
-              const Vertex* quad,const Decoded& movie) {
+              const Vertex* quad,const Decoded& movie,IDirect3DSurface9* source = nullptr,
+              UINT64 frame = 0,bool* executed = nullptr) {
+        if (source && s.srgbSample) return false;
         return target.Draw(interop,surface,desc,s,[&](unsigned index,ID3D12Resource* resource,UINT64 wait,UINT64 signal,
                                                      DXGI_SAMPLE_DESC samples) {
             auto& slot=slots[index];
-            if (slot.submitted) {
-                movie_pass::VkRequire(vk.WaitForFences(vk.device,1,&slot.completed,VK_TRUE,UINT64_MAX),"Wait for previous Vulkan film draw");
-                slot.submitted=false;
-            }
+            Wait(slot);
             PrepareTarget(slot,resource,desc.Width,desc.Height,static_cast<VkSampleCountFlagBits>(samples.Count),s);
-            PrepareSource(s,movie);
-            PrepareDescriptors(slot,s);
+            unsigned relayIndex=index;
+            if (source) PrepareGpuSource(interop,relayIndex,source,frame);
+            else PrepareSource(s,movie);
+            const auto picture=source?films[relayIndex].image:input;
+            PrepareDescriptors(slot,s,picture.view);
             const Vertex list[]{quad[0],quad[1],quad[2],quad[0],quad[2],quad[3]};
             Write(slot.vertices,list,sizeof(list));Write(slot.uniform,s.constants,sizeof(s.constants));
             movie_pass::VkRequire(vk.ResetCommandBuffer(slot.cmd,0),"Reset Vulkan movie commands");
             auto begin=Info<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
             begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             movie_pass::VkRequire(vk.BeginCommandBuffer(slot.cmd,&begin),"Begin Vulkan movie commands");
-            const bool updating=stamp!=movie.stamp;
+            const bool updating=!source && stamp!=movie.stamp;
             if (updating) Upload(slot,movie);
+            if (source) Barrier(slot.cmd,picture.image,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                0,VK_ACCESS_SHADER_READ_BIT,VK_QUEUE_FAMILY_EXTERNAL,vk.family);
             Barrier(slot.cmd,slot.image.image,slot.used?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_QUEUE_FAMILY_EXTERNAL,vk.family);
@@ -78,15 +90,22 @@ public:
             setViewport(slot.cmd,0,1,&vp);setScissor(slot.cmd,0,1,&rect);
             vk.CmdDraw(slot.cmd,6,1,0,0);
             vk.CmdEndRenderPass(slot.cmd);
+            if (source) Barrier(slot.cmd,picture.image,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,
+                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                VK_ACCESS_SHADER_READ_BIT,0,vk.family,VK_QUEUE_FAMILY_EXTERNAL);
             Barrier(slot.cmd,slot.image.image,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                     VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,0,vk.family,VK_QUEUE_FAMILY_EXTERNAL);
             movie_pass::VkRequire(vk.EndCommandBuffer(slot.cmd),"End Vulkan movie commands");
             movie_pass::VkRequire(vk.ResetFences(vk.device,1,&slot.completed),"Reset Vulkan movie completion");
-            ctx.Submit(slot.cmd,wait?consumed:VK_NULL_HANDLE,wait,written,signal,slot.completed);
+            ctx.Submit(slot.cmd,wait?consumed:VK_NULL_HANDLE,wait,written,signal,slot.completed,
+                       source?sourceReady:VK_NULL_HANDLE,source?relay->ReadyValue(relayIndex):0,
+                       source?relay->ReaderValue(relayIndex):0);
+            if (source) relay->TrackReader(relayIndex,target.Written(),signal);
+            slot.filmIndex=source?relayIndex:UINT_MAX;
             slot.used=slot.submitted=true;
             if (updating) { stamp=movie.stamp;++uploads; }
-        });
+        },executed);
     }
 private:
     void Initialize() {
@@ -133,16 +152,19 @@ private:
     }
     void Destroy() noexcept {
         vk.DeviceWaitIdle(vk.device);
+        relay.reset();
         for (auto& s : slots) {
             vk.DestroyFramebuffer(vk.device,s.fb,nullptr);vk.Destroy(s.image);
             vk.DestroyPipeline(vk.device,s.pipe,nullptr);vk.DestroyRenderPass(vk.device,s.pass,nullptr);
             vk.DestroySampler(vk.device,s.sampler,nullptr);vk.DestroyFence(vk.device,s.completed,nullptr);
             vk.Destroy(s.vertices);vk.Destroy(s.uniform);vk.Destroy(s.upload);
         }
+        for (auto& film:films) vk.Destroy(film.image);
         vk.Destroy(input);vk.DestroyShaderModule(vk.device,ps,nullptr);vk.DestroyShaderModule(vk.device,vs,nullptr);
         vk.DestroyDescriptorPool(vk.device,descriptors,nullptr);vk.DestroyCommandPool(vk.device,commands,nullptr);
         vk.DestroyPipelineLayout(vk.device,layout,nullptr);vk.DestroyDescriptorSetLayout(vk.device,setLayout,nullptr);
         ctx.DestroySemaphore(consumed);ctx.DestroySemaphore(written);
+        ctx.DestroySemaphore(sourceReady);
     }
     void PrepareTarget(Slot& s,ID3D12Resource* resource,UINT w,UINT h,VkSampleCountFlagBits samples,const State& state) {
         using namespace movie_pass;
@@ -222,6 +244,29 @@ private:
             movie_pass::VkRequire(vk.CreateImageView(vk.device,&view,nullptr,&input.view),"Create opaque Vulkan film view");
         }
     }
+    void Wait(Slot& slot) {
+        if (!slot.submitted) return;
+        movie_pass::VkRequire(vk.WaitForFences(vk.device,1,&slot.completed,VK_TRUE,1000000000),
+                              "Wait for previous Vulkan film draw");
+        slot.submitted=false;
+    }
+    void PrepareGpuSource(scene_hud::Interop* interop,unsigned& index,IDirect3DSurface9* source,UINT64 version) {
+        if (!relay) {
+            auto next=std::make_unique<FilmRelay>(Device());
+            sourceReady=ctx.ImportFence(next->ReadyFence());
+            relay=std::move(next);
+        }
+        auto* frame=relay->Copy(interop,target.Queue(),index,source,version);
+        auto& film=films[index];
+        if (film.resource.Get()==frame) return;
+        for (auto& slot:slots)
+            if (slot.filmIndex==index) Wait(slot);
+        auto next=ctx.ImportImage(frame,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_SAMPLED_BIT);
+        vk.Destroy(film.image);
+        film.image=next;
+        Com<ID3D12Resource> retain(frame);
+        film.resource.Swap(retain);
+    }
     static VkSamplerAddressMode Address(D3D12_TEXTURE_ADDRESS_MODE mode) {
         switch(mode) {
         case D3D12_TEXTURE_ADDRESS_MODE_WRAP: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -231,7 +276,7 @@ private:
         default: throw std::runtime_error("Unsupported Vulkan film sampler address mode");
         }
     }
-    void PrepareDescriptors(Slot& slot,const State& state) {
+    void PrepareDescriptors(Slot& slot,const State& state,VkImageView imageView) {
         const auto& f=state.sampler;
         if (!slot.sampler || std::memcmp(&slot.filter,&f,sizeof(f))) {
             auto s=Info<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
@@ -253,7 +298,7 @@ private:
             vk.DestroySampler(vk.device,slot.sampler,nullptr);slot.sampler=next;slot.filter=f;
         }
         const VkDescriptorBufferInfo buffer{slot.uniform.buffer,0,112};
-        const VkDescriptorImageInfo texture{VK_NULL_HANDLE,input.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo texture{VK_NULL_HANDLE,imageView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo filter{slot.sampler,VK_NULL_HANDLE,VK_IMAGE_LAYOUT_UNDEFINED};
         auto descriptor=Info<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
         descriptor.dstSet=slot.set;descriptor.descriptorCount=1;
@@ -295,7 +340,8 @@ private:
     VkMovieComposite target;
     VkSharedContext ctx;
     VkDeviceRef& vk;
-    VkSemaphore consumed{},written{};
+    VkSemaphore consumed{},written{},sourceReady{};
+    std::unique_ptr<FilmRelay> relay;
     VkCommandPool commands{};
     VkDescriptorSetLayout setLayout{};
     VkPipelineLayout layout{};
@@ -305,6 +351,7 @@ private:
     PFN_vkCmdSetScissor setScissor{};
     PFN_vkCmdBindVertexBuffers bindVertices{};
     std::array<Slot,3> slots{};
+    std::array<SharedFilm,3> films{};
     Image input{};
     UINT width{},height{};
     UINT64 stamp{};

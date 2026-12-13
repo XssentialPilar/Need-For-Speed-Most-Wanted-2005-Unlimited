@@ -19,3 +19,4 @@ float4 VehicleContactPixel(float4 color : COLOR0, float2 uv : TEXCOORD0) : COLOR
     float density = 1.0 - (1.0 - 0.57 * chassis * body) * (1.0 - 0.84 * tire * wheelContact);
     return float4(0, 0, 0, saturate(density * boundary * color.a * MaterialOpacity.a));
 }
+

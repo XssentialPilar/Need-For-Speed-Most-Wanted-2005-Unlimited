@@ -1,0 +1,2 @@
+70f19c6c808e1b43c54431da71e394b209af14fb93c768b340a9612befce3d24  NFSMW-Unlimited-Compact-Setup.exe
+0b206a2469dca3eca146912c8520435d8c8f6eda5ae635a5e5aaeb95a51158ad  NFSMW-Unlimited-Console-Update.exe

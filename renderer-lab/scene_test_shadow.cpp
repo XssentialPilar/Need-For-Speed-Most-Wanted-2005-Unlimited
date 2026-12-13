@@ -24,15 +24,33 @@ void LoadEffect(IDirect3DDevice9* device,HMODULE game,const wchar_t* name,Com<ID
 struct MeshStorage {
     Com<IDirect3DVertexBuffer9> vb;
     Com<IDirect3DIndexBuffer9> ib;
-    scene_shadow::Mesh Init(IDirect3DDevice9* d,const Point* points,UINT vertexCount,const WORD* order,UINT indexCount) {
-        Require(d->CreateVertexBuffer(vertexCount*sizeof(Point),0,0,D3DPOOL_MANAGED,vb.Put(),nullptr),"Create static VB");
-        Require(d->CreateIndexBuffer(indexCount*2,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,ib.Put(),nullptr),"Create static IB");
-        void* data=nullptr;
-        Require(vb->Lock(0,0,&data,0),"Write vertex data");
-        std::memcpy(data,points,vertexCount*sizeof(Point));
+    scene_shadow::Mesh Init(IDirect3DDevice9* d,const Point* points,UINT vertexCount,const WORD* order,UINT indexCount, bool engineStream = false) {
+        const DWORD usage = engineStream ? D3DUSAGE_WRITEONLY : 0;
+        Require(d->CreateVertexBuffer(vertexCount*sizeof(Point),usage,0,D3DPOOL_MANAGED,vb.Put(),nullptr),"Create static VB");
+        Require(d->CreateIndexBuffer(indexCount*2,usage,D3DFMT_INDEX16,D3DPOOL_MANAGED,ib.Put(),nullptr),"Create static IB");
+        BYTE *vertices = nullptr, *indices = nullptr;
+        Require(vb->Lock(0,0,reinterpret_cast<void**>(&vertices),0),"Write vertex data");
+        Require(ib->Lock(0,0,reinterpret_cast<void**>(&indices),0),"Write indices");
+        if (engineStream) {
+            UINT usedVertices = 0, usedIndices = 0;
+            for (unsigned part = 0; part < 2; ++part) {
+                const UINT nv = part ? vertexCount - usedVertices : vertexCount / 2;
+                const UINT ni = part ? indexCount - usedIndices : indexCount / 2;
+                Check(scene_shadow::EngineGeometry::AppendMesh(vb.Get(),ib.Get(),vertexCount,indexCount,
+                    vertices,indices,usedVertices,usedIndices,[&] {
+                        std::memcpy(vertices,points+usedVertices,nv*sizeof(Point));
+                        std::memcpy(indices,order+usedIndices,ni*sizeof(WORD));
+                        vertices += nv*sizeof(Point);
+                        indices += ni*sizeof(WORD);
+                        usedVertices += nv;
+                        usedIndices += ni;
+                    }),"Capture engine-built shadow submesh");
+            }
+        } else {
+            std::memcpy(vertices,points,vertexCount*sizeof(Point));
+            std::memcpy(indices,order,indexCount*2);
+        }
         Require(vb->Unlock(),"Unlock vertices");
-        Require(ib->Lock(0,0,&data,0),"Write indices");
-        std::memcpy(data,order,indexCount*2);
         Require(ib->Unlock(),"Unlock indices");
         return {vb.Get(),ib.Get(),vertexCount,indexCount};
     }
@@ -78,13 +96,13 @@ void Test(IDirect3D9* factory,UINT ordinal,HWND hwnd,HMODULE game,D3DFORMAT dept
     MeshStorage first,second,street;
     const WORD order[]{2,0,1};
     const auto nearMesh=first.Init(d.Get(),Points,3,order,3),farMesh=second.Init(d.Get(),Points+3,3,order,3);
-    const std::vector<scene_shadow::Mesh> streetMesh{street.Init(d.Get(),barrier.points.data(),10,barrier.indices.data(),12)};
+    const std::vector<scene_shadow::Mesh> streetMesh{street.Init(d.Get(),barrier.points.data(),10,barrier.indices.data(),12,true)};
     const std::vector<scene_shadow::Mesh> both{nearMesh,farMesh},foreground{nearMesh},background{farMesh};
     scene_shadow::GameShadow native;
     D3DXMATRIX mat{.82f,-.11f,.03f,.13f,.16f,.77f,.04f,.11f,
                    .02f,.04f,.79f,.12f,.09f,-.08f,.06f,1};
     const D3DXMATRIX barrierCamera{.18f,0,.015f,0,0,1.3f,.1f,0,0,.35f,.45f,0,.72f,.55f,.42f,1};
-    auto render=[&](bool modern,unsigned mode) {
+    auto render=[&](unsigned api,unsigned mode) {
         Require(d->SetRenderState(D3DRS_ZENABLE,TRUE),"Enable depth");
         Require(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE),"Enable depth write");
         Require(d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE),"Disable previous scissor");
@@ -112,8 +130,12 @@ void Test(IDirect3D9* factory,UINT ordinal,HWND hwnd,HMODULE game,D3DFORMAT dept
             Require(fx->Begin(&passes,0),"Begin retail effect");
             Require(fx->BeginPass(0),"Bind retail shaders");
             Require(fx->CommitChanges(),"Commit shadow uniforms");
-            if (modern) {
-                if (!native.Draw(d.Get(),list)) throw movie_pass::D3DError(native.LastError(),"Native shadow pass declined");
+            if (mode==6)
+                Require(d->SetRenderState(D3DRS_ZWRITEENABLE,fx!=marker.Get()),"Set read-only marker depth state");
+            if (mode==7)
+                Require(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESS),"Set strict shadow depth compare");
+            if (api != 9) {
+                if (!native.Draw(d.Get(),list,api)) throw movie_pass::D3DError(native.LastError(),"Native shadow pass declined");
             } else for (const auto& m:list) {
                 Require(d->SetStreamSource(0,m.vertices,0,12),"Bind positions");
                 Require(d->SetIndices(m.indices),"Bind indices");
@@ -126,7 +148,15 @@ void Test(IDirect3D9* factory,UINT ordinal,HWND hwnd,HMODULE game,D3DFORMAT dept
         if (mode==2) draw(depthEffect.Get(),0,foreground);
         if (mode==1 || mode==2) draw(marker.Get(),3,background);
         if (mode==3) draw(depthEffect.Get(),15,streetMesh);
-        if (mode>=4) {
+        if (mode==4 || mode==5) {
+            draw(depthEffect.Get(),0,foreground);
+            draw(marker.Get(),3,both);
+        }
+        if (mode==6) {
+            draw(marker.Get(),3,foreground);
+            draw(depthEffect.Get(),15,background);
+        }
+        if (mode==7) {
             draw(depthEffect.Get(),0,foreground);
             draw(marker.Get(),3,both);
         }
@@ -139,23 +169,26 @@ void Test(IDirect3D9* factory,UINT ordinal,HWND hwnd,HMODULE game,D3DFORMAT dept
         Require(readback->UnlockRect(),"Unmap result");
         return result;
     };
-    unsigned count[6]{};
-    for (UINT mode=0;mode<6;++mode) {
-        const auto expected=render(false,mode),actual=render(true,mode);
-        unsigned diff=0,maxError=0;
-        for (size_t i=0;i<expected.size();++i) {
-            count[mode]+=expected[i]!=Background;
-            bool sameCoverage=(expected[i]==Background)==(actual[i]==Background);
-            for (unsigned s=0;s<32;s+=8) {
-                const auto delta=unsigned(std::abs(int((expected[i]>>s)&255)-int((actual[i]>>s)&255)));
-                maxError=std::max(delta,maxError);
-                if (delta>(s<24 && (mode==0 || mode==3)?1u:0u)) sameCoverage=false;
+    unsigned count[8]{};
+    for (UINT mode=0;mode<std::size(count);++mode) {
+        const auto expected=render(9,mode);
+        count[mode]=unsigned(std::count_if(expected.begin(),expected.end(),[](DWORD px){return px!=Background;}));
+        for (const auto api : {11u,12u,13u}) {
+            const auto actual=render(api,mode);
+            unsigned diff=0,maxError=0;
+            for (size_t i=0;i<expected.size();++i) {
+                bool sameCoverage=(expected[i]==Background)==(actual[i]==Background);
+                for (unsigned s=0;s<32;s+=8) {
+                    const auto delta=unsigned(std::abs(int((expected[i]>>s)&255)-int((actual[i]>>s)&255)));
+                    maxError=std::max(delta,maxError);
+                    if (delta>(s<24 && (mode==0 || mode==3 || mode==6)?1u:0u)) sameCoverage=false;
+                }
+                diff+=!sameCoverage;
             }
-            diff+=!sameCoverage;
+            std::printf("adapter %u api %u depth %08x mode %u coverage %u mismatches %u max error %u\n",
+                        ordinal,api,UINT(depthFormat),mode,count[mode],diff,maxError);
+            Check(count[mode]>200 && !diff,"Shadow output differs from retail");
         }
-        std::printf("adapter %u depth %08x mode %u coverage %u mismatches %u max error %u\n",
-                    ordinal,UINT(depthFormat),mode,count[mode],diff,maxError);
-        Check(count[mode]>200 && !diff,"Shadow output differs from retail");
     }
     Check(count[2]<count[1],"Native depth prepass did not occlude marker");
     Check(count[4]==count[2] && count[5]==count[2],"Depth bias did not reject coplanar mesh");

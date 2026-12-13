@@ -3,12 +3,12 @@
 namespace {
 
 bool InstallReflectionRenderPools() {
-    // The two camera draw lists have fixed-size scratch buffers. A larger
-    // list lets the native renderer keep geometry while submitting all six
-    // faces and the restored lights. Apply this before eInitEngine runs.
+    // Each frame reuses one of two scratch buffers for camera draw data,
+    // including cars, cube faces and the rearview. Keep the allocation and
+    // its end pointer in agreement before eInitEngine allocates the buffers.
     constexpr std::uintptr_t limits[] = {0x1009d2,0x1009dc,0x100a01,0x100a12};
     constexpr std::uint32_t original = 400 * 1024;
-    constexpr std::uint32_t expanded = 1000 * 1024;
+    constexpr std::uint32_t expanded = 4 * 1024 * 1024;
     for (const auto limit : limits) {
         if (!MatchGameBytes(limit, &original, sizeof(original))) return false;
     }
@@ -21,6 +21,20 @@ bool InstallReflectionRenderPools() {
         ++applied;
     }
     return true;
+}
+
+bool InstallVehicleStreamingCapacity() {
+    constexpr std::uintptr_t capacityKiB = 0x4f7ef0;
+    constexpr std::uint32_t originalKiB = 50000;
+    constexpr std::uint32_t remasterKiB = 112 * 1024;
+    // These two paths reserve the same budget at startup and on event
+    // transitions. Both convert this shared value from KiB to bytes themselves.
+    constexpr std::uint8_t startupRead[] = {0x8b,0x35,0xf0,0x7e,0x8f,0x00};
+    constexpr std::uint8_t eventRead[] = {0xa1,0xf0,0x7e,0x8f,0x00};
+    return MatchGameBytes(0x264a24, startupRead, sizeof(startupRead)) &&
+           MatchGameBytes(0x266ec1, eventRead, sizeof(eventRead)) &&
+           MatchGameBytes(capacityKiB, &originalKiB, sizeof(originalKiB)) &&
+           WriteGameBytes(capacityKiB, &remasterKiB, sizeof(remasterKiB));
 }
 
 bool InstallRestoredReflectionLights() {
@@ -70,6 +84,9 @@ void WINAPI ReleaseXenonBuffers() {
     *xenonIndexBuffer = nullptr;
     if (vertex) vertex->Release();
     if (index) index->Release();
+    // Xenon replaces the engine's call to this entry. World360 installs its
+    // render-target and depth-surface cleanup there, so run it as well.
+    GameFunction<void (__cdecl*)()>(0x2c2a40)();
 }
 
 bool InstallXenonBufferRecovery(HMODULE module) {

@@ -34,6 +34,19 @@ struct Input {
     }
 };
 
+void UploadGpuFrame(IDirect3DDevice9* device, const Input& input, IDirect3DTexture9* destination) {
+    Com<IDirect3DSurface9> upload, surface;
+    Require(device->CreateOffscreenPlainSurface(input.w,input.h,D3DFMT_X8R8G8B8,D3DPOOL_SYSTEMMEM,upload.Put(),nullptr),
+            "Create GPU movie test staging");
+    D3DLOCKED_RECT mapped{};
+    Require(upload->LockRect(&mapped,nullptr,0),"Map GPU movie test staging");
+    for (UINT y=0;y<input.h;++y)
+        std::memcpy(static_cast<BYTE*>(mapped.pBits)+size_t(y)*mapped.Pitch,input.pixels.data()+size_t(y)*input.w*4,input.w*4);
+    Require(upload->UnlockRect(),"Unlock GPU movie test staging");
+    Require(destination->GetSurfaceLevel(0,surface.Put()),"Get GPU movie test target");
+    Require(device->UpdateSurface(upload.Get(),nullptr,surface.Get(),nullptr),"Populate GPU film source");
+}
+
 class Lab {
 public:
     explicit Lab(const wchar_t* executable, UINT width=136, UINT height=84,
@@ -64,7 +77,8 @@ public:
     }
     ~Lab(){native.Reset();if(window)DestroyWindow(window);}
     IDirect3DDevice9* Get()const{return device.Get();}
-    std::vector<DWORD> Draw(Input& src,bool modern,bool flip,bool linear,bool fade,bool cut,bool reconstructed9=false,bool angled=false) {
+    std::vector<DWORD> Draw(Input& src,bool modern,bool flip,bool linear,bool fade,bool cut,bool reconstructed9=false,
+                            bool angled=false,IDirect3DTexture9* gpuFrame=nullptr,UINT64 revision=0) {
         auto* d=device.Get();
         const D3DVIEWPORT9 full{0,0,width,height,0,1}, area{3,2,width-6,height-4,0,1};
         Require(d->SetViewport(&full),"Full area");
@@ -80,7 +94,7 @@ public:
         UINT passes=0;Require(fx->Begin(&passes,0),"Begin retail effect");Require(fx->BeginPass(0),"Bind retail pass");
         Require(d->SetVertexShaderConstantF(0,&transform._11,4),"Bind FE transform");
         Require(d->SetVertexShaderConstantF(4,&offset.x,1),"Bind FE UV constant");
-        Require(d->SetTexture(0,src.texture.Get()),"Bind stock film texture");
+        Require(d->SetTexture(0,!modern && gpuFrame?gpuFrame:src.texture.Get()),"Bind stock film texture");
         Require(d->SetVertexDeclaration(decl.Get()),"Bind FE declaration");
         d->SetRenderState(D3DRS_ZENABLE,FALSE);d->SetRenderState(D3DRS_STENCILENABLE,FALSE);
         d->SetRenderState(D3DRS_FOGENABLE,FALSE);d->SetRenderState(D3DRS_CULLMODE,angled?D3DCULL_CCW:D3DCULL_NONE);
@@ -107,7 +121,9 @@ public:
             }
         }
         if (modern) {
-            if(!native.Draw(d,src.texture.Get(),D3DPT_TRIANGLEFAN,2,q,sizeof(q[0]))) {
+            const bool drawn=gpuFrame ? native.DrawGpuTexture(d,src.texture.Get(),gpuFrame,q,revision) :
+                                      native.Draw(d,src.texture.Get(),D3DPT_TRIANGLEFAN,2,q,sizeof(q[0]));
+            if(!drawn) {
                 std::printf("Last error: %08lx %s\n",native.LastError(),native.LastErrorText()); throw std::runtime_error("Native movie fallback during parity test");
             }
         } else if (reconstructed9) {
@@ -129,9 +145,10 @@ public:
         staging->UnlockRect();
         return out;
     }
-    void Pair(Input& src,bool flip,bool linear,bool fade,bool cut,const char* name,bool angled=false) {
-        const auto a=Draw(src,false,flip,linear,fade,cut,false,angled);
-        const auto b=Draw(src,true,flip,linear,fade,cut,false,angled);
+    void Pair(Input& src,bool flip,bool linear,bool fade,bool cut,const char* name,bool angled=false,
+              IDirect3DTexture9* gpuFrame=nullptr,UINT64 revision=0) {
+        const auto a=Draw(src,false,flip,linear,fade,cut,false,angled,gpuFrame);
+        const auto b=Draw(src,true,flip,linear,fade,cut,false,angled,gpuFrame,revision);
         UINT differences=0,maxError=0,shown=0,first=0;
         for(UINT i=0;i<a.size();++i) {
             shown+=a[i]!=0x7d374123;
@@ -209,6 +226,20 @@ int wmain(int argc,wchar_t**argv) {
                         flip,changed,mismatchedAlpha,api,maxDelta);
             Check(changed>1000 && !mismatchedAlpha && maxDelta<=1,"Unexpected reconstruction output");
         }
+        Input gpuImage(large.Get(),3840,2160,D3DFMT_X8R8G8B8);
+        Com<IDirect3DTexture9> hardware;
+        Require(large.Get()->CreateTexture(gpuImage.w,gpuImage.h,1,D3DUSAGE_RENDERTARGET,D3DFMT_X8R8G8B8,
+                                          D3DPOOL_DEFAULT,hardware.Put(),nullptr),"Create 4K GPU film texture");
+        const auto uploads=large.native.UploadCount();
+        scene_movie::GameMovie unused;
+        for (UINT frame : {9u,39u,86u,121u}) {
+            gpuImage.Update(unused,frame);
+            UploadGpuFrame(large.Get(),gpuImage,hardware.Get());
+            large.Pair(stock,true,true,true,true,"4K GPU movie, changed frame",false,hardware.Get(),frame);
+            large.Pair(stock,true,true,true,true,"4K GPU movie, repeated frame",false,hardware.Get(),frame);
+        }
+        Check(large.native.GpuDrawCount()==8 && large.native.UploadCount()==uploads,"GPU video took a CPU upload path");
+        Check(large.native.GpuCopyCount()==(api==12?0:4),"GPU video copied a repeated 4K frame");
         return 0;
     } catch(const std::exception& e) {std::fprintf(stderr,"%s\n",e.what());return 2;}
 }

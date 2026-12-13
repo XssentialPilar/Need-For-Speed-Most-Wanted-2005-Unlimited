@@ -33,3 +33,8 @@
 - The [Unlimited MIT License](LICENSE) applies to the original Unlimited code and documentation that the project has the right to license, including its own contributions to adapted modules. Retain the upstream notices when redistributing adapted or bundled code.
 - Upstream code, binaries, artwork, shaders, textures, music and other resources remain subject to their respective terms. The Xbox 360 Stuff Pack supplies its own notice in the source package, which Setup carries with the console renderer. Refer to the upstream projects for the terms that apply to their individual assets.
 - Need for Speed: Most Wanted and its original game assets belong to their respective rights holders. Unlimited is an independent community project and requires a supported copy of the PC game.
+
+## Ambient occlusion dependencies
+
+- AMD FidelityFX CACAO · [license](third-party/ambient-occlusion/cacao/license.txt) · [notices](third-party/ambient-occlusion/cacao/NOTICES.txt)
+- NVIDIA HBAO+ interface · [NVIDIA license](third-party/ambient-occlusion/hbao/LICENSE.txt)

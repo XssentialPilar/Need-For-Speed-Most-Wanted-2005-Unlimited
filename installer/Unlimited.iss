@@ -8,9 +8,9 @@
 [Setup]
 AppId=NFSMW-Unlimited
 AppName=Need for Speed Most Wanted 2005 Unlimited
-AppVersion=1.1.0-beta.4
-AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0-beta.4
-VersionInfoVersion=1.1.0.4
+AppVersion=1.1.0
+AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.0
+VersionInfoVersion=1.1.0.0
 AppPublisher=XssentialPilar
 AppPublisherURL=https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited
 MinVersion=6.1sp1
@@ -129,7 +129,11 @@ Source: "{#BuildPayload}\vehicle-archives.txt"; Flags: dontcopy
 #include EmbeddedVehicleArchives
 #endif
 #ifdef EmbeddedHevcOpening
+#ifdef EmbeddedHevcCatalog
+#include EmbeddedHevcCatalog
+#else
 Source: "{#BuildPayload}\MOVIES_HEVC\ealogo_spanish_pal.mp4"; DestDir: "{app}\MOVIES_HEVC"; Flags: ignoreversion; Check: HasSpanishOpening; BeforeInstall: BackupOriginal('MOVIES_HEVC\ealogo_spanish_pal.mp4')
+#endif
 Source: "{#BuildPayload}\MOVIES_HEVC\codec\avcodec-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avcodec-62.dll')
 Source: "{#BuildPayload}\MOVIES_HEVC\codec\avformat-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avformat-62.dll')
 Source: "{#BuildPayload}\MOVIES_HEVC\codec\avutil-60.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avutil-60.dll')
@@ -140,6 +144,19 @@ Source: "{#BuildPayload}\MOVIES_HEVC\codec\build_hevc_codec.sh"; DestDir: "{app}
 #endif
 Source: "ReleaseNotice.txt"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion
 Source: "{#BuildPayload}\d3d9.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: BackupOriginal('d3d9.dll')
+Source: "{#BuildPayload}\AmbientOcclusion\*"; DestDir: "{app}\UnlimitedCommunity\AmbientOcclusion"; Flags: ignoreversion
+#ifdef EmbeddedMaterialOcclusion
+Source: "{#BuildPayload}\MaterialOcclusion.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion solidbreak; BeforeInstall: BackupOriginal('UnlimitedCommunity\MaterialOcclusion.bin')
+#endif
+#ifdef EmbeddedRoadSurfaces
+Source: "{#BuildPayload}\RoadSurfaces.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion solidbreak; BeforeInstall: BackupOriginal('UnlimitedCommunity\RoadSurfaces.bin')
+#endif
+#ifdef EmbeddedSolarOccluders
+Source: "{#BuildPayload}\SolarOccluders.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion; BeforeInstall: BackupOriginal('UnlimitedCommunity\SolarOccluders.bin')
+#endif
+#ifdef EmbeddedConsoleSolarOccluders
+Source: "{#BuildPayload}\SolarOccluders360.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion; BeforeInstall: BackupOriginal('UnlimitedCommunity\SolarOccluders360.bin')
+#endif
 Source: "{#BuildPayload}\Discx\*"; DestDir: "{app}\UnlimitedCommunity\Discx"; Flags: ignoreversion recursesubdirs
 Source: "..\LICENSE"; DestDir: "{app}\UnlimitedCommunity"; DestName: "Unlimited-LICENSE.txt"; Flags: ignoreversion
 Source: "..\third-party\split-screen\LICENSE"; DestDir: "{app}\UnlimitedCommunity"; DestName: "SplitScreen-LICENSE.txt"; Flags: ignoreversion
@@ -187,10 +204,21 @@ end;
 #endif
 
 #ifdef EmbeddedHevcOpening
+#ifdef EmbeddedHevcCatalog
+function NeedsHevcMovie(Name, Companion, ExpectedHash: string): Boolean;
+var
+  Root: string;
+begin
+  Root := AddBackslash(WizardDirValue);
+  Result := FileExists(Root + 'MOVIES\' + Companion) and
+    (CompareText(AssetDigest(Root + 'MOVIES_HEVC\' + Name), ExpectedHash) <> 0);
+end;
+#else
 function HasSpanishOpening: Boolean;
 begin
   Result := FileExists(AddBackslash(WizardDirValue) + 'MOVIES\ealogo_spanish_pal.vp6');
 end;
+#endif
 #endif
 
 function FindGameFolder(Param: string): string;

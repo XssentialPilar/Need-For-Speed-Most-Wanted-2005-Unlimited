@@ -3,6 +3,7 @@
 struct SDL_Gamepad;
 
 struct SdlPadApi {
+    void (__cdecl* update)();
     void (__cdecl* lock)();
     void (__cdecl* unlock)();
     SDL_Gamepad* (__cdecl* player)(int);
@@ -19,6 +20,7 @@ struct SdlPadApi {
 
 static SdlPadApi ReadSdlPadApi(HMODULE module) {
     return {
+        reinterpret_cast<decltype(SdlPadApi::update)>(GetProcAddress(module, "SDL_UpdateGamepads")),
         reinterpret_cast<decltype(SdlPadApi::lock)>(GetProcAddress(module, "SDL_LockJoysticks")),
         reinterpret_cast<decltype(SdlPadApi::unlock)>(GetProcAddress(module, "SDL_UnlockJoysticks")),
         reinterpret_cast<decltype(SdlPadApi::player)>(GetProcAddress(module, "SDL_GetGamepadFromPlayerIndex")),
@@ -68,7 +70,13 @@ static bool IsPlayStationPad(int type, uint16_t vendor) {
     return (type >= PS3 && type <= PS5) || vendor == 0x054c;
 }
 
-static DWORD ReadGamepad(DWORD index, XINPUT_STATE* state, bool* playStation) {
+static pad_precision::Raw ReadAxes(const SdlPadApi& sdl, SDL_Gamepad* pad) {
+    return {sdl.axis(pad,0), sdl.axis(pad,1), sdl.axis(pad,2), sdl.axis(pad,3),
+            sdl.axis(pad,4), sdl.axis(pad,5)};
+}
+
+static DWORD ReadGamepad(DWORD index, XINPUT_STATE* state, bool* playStation,
+                         pad_precision::Raw* raw = nullptr) {
     if (!state || index >= 4) return ERROR_BAD_ARGUMENTS;
     *state = {};
     const auto* api = GetSdlPadApi();
@@ -94,12 +102,14 @@ static DWORD ReadGamepad(DWORD index, XINPUT_STATE* state, bool* playStation) {
         }
         const auto invertY = [](SHORT axis) { return static_cast<SHORT>(std::min(32767, -static_cast<int>(axis))); };
         const auto trigger = [](SHORT axis) { return static_cast<BYTE>(std::max(0, static_cast<int>(axis)) * 255 / 32767); };
-        state->Gamepad.sThumbLX = sdl.axis(pad, 0);
-        state->Gamepad.sThumbLY = invertY(sdl.axis(pad, 1));
-        state->Gamepad.sThumbRX = sdl.axis(pad, 2);
-        state->Gamepad.sThumbRY = invertY(sdl.axis(pad, 3));
-        state->Gamepad.bLeftTrigger = trigger(sdl.axis(pad, 4));
-        state->Gamepad.bRightTrigger = trigger(sdl.axis(pad, 5));
+        const auto axes = ReadAxes(sdl,pad);
+        if (raw) *raw = axes;
+        state->Gamepad.sThumbLX = axes.lx;
+        state->Gamepad.sThumbLY = invertY(axes.ly);
+        state->Gamepad.sThumbRX = axes.rx;
+        state->Gamepad.sThumbRY = invertY(axes.ry);
+        state->Gamepad.bLeftTrigger = trigger(axes.lt);
+        state->Gamepad.bRightTrigger = trigger(axes.rt);
     }
     sdl.unlock();
     return connected ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;

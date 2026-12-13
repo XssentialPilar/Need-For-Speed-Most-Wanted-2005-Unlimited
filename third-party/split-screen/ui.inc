@@ -244,78 +244,6 @@ static void QueueSwitch(const char* pkg, int arg, uint32_t mask) {
 static const DWORD COL_PANEL = 0xE0101418, COL_TITLE = 0xFFFFB400, COL_TEXT = 0xFFE8E8E8,
                    COL_DIM = 0xFF8A8A8A, COL_SEL = 0xFFFFB400, COL_SELBG = 0x60FFB400, COL_OK = 0xFF63D25A;
 
-static int customPlayers = 1;
-static int CustomPlayerLimit() { return g_quadPort[0] < 0 ? 2 : g_quadPort[1] < 0 ? 3 : 4; }
-
-static void StartCustomPlayerChoice() {
-    customPlayers = 1;
-    g_inputBlocked = true;
-    PollPads();
-    SyncInputState();
-}
-
-static void FinishCustomPlayerChoice(bool cancel) {
-    const auto pending = customTrackSwitch;
-    customTrackSwitch = {};
-    if (cancel) {
-        Hook_QueuePackageSwitch(pending.frontend, nullptr, "Track_Select.fng", 0, 0, 0);
-        return;
-    }
-    auto* database = *G::pFEDatabase;
-    SetLocalPlayerCount(customPlayers);
-    database[G::FEDB_NUMPLAYERS] = customPlayers > 1 ? 2 : 1;
-    if (customPlayers > 1) {
-        SplitCamerasNear();
-        *G::pQRMode = 2;
-        At<int8_t>(database, G::FEDB_JOYPORT1) = static_cast<int8_t>(g_p2port);
-    }
-    Log("Custom Race selected with %d player(s)", customPlayers);
-    Hook_QueuePackageSwitch(pending.frontend, nullptr, pending.package, pending.arg, pending.mask, pending.flags);
-}
-
-static void UpdateCustomPlayerChoice() {
-    if (*G::pGameFlowState != 3 || !LocalQuickRace(*G::pFEDatabase)) {
-        customTrackSwitch = {};
-        return;
-    }
-    PollPads();
-    const auto input = ReadMenuInput();
-    const int count = CustomPlayerLimit();
-    int index = customPlayers - 1;
-    if (input.left || input.up) index = (index + count - 1) % count;
-    if (input.right || input.down) index = (index + 1) % count;
-    customPlayers = index + 1;
-    if (input.accept || input.back) FinishCustomPlayerChoice(input.back);
-}
-
-static void DrawCustomPlayerChoice() {
-    const float scale = g_uiS;
-    const int count = CustomPlayerLimit();
-    const float width = (350 * count + 35) * scale;
-    const float height = 255 * scale;
-    const float x = (g_uiW - width) / 2;
-    const float y = (g_uiH - height) / 2;
-    const bool spanish = At<int>(0x8F41C0) == 4;
-    UIRect(0, 0, g_uiW, g_uiH, 0x90000000);
-    UIRect(x, y, width, height, COL_PANEL);
-    UIRect(x, y, width, 5 * scale, COL_TITLE);
-    UIText(g_uiW / 2, y + 25 * scale, 45 * scale, COL_TITLE,
-           spanish ? "Carrera personalizada" : "Custom race", 1);
-    for (int col = 0; col < count; ++col) {
-        const int players = col + 1;
-        const float left = x + (35 + 350 * col) * scale;
-        const bool selected = players == customPlayers;
-        UIRect(left, y + 100 * scale, 315 * scale, 64 * scale, selected ? COL_SELBG : 0x20FFFFFF);
-        char label[24];
-        snprintf(label, sizeof(label), players == 1 ? (spanish ? "%d jugador" : "%d player")
-                                                    : (spanish ? "%d jugadores" : "%d players"), players);
-        UIText(left + 157.5f * scale, y + 111 * scale, 34 * scale, selected ? COL_SEL : COL_TEXT, label, 1);
-    }
-    UIText(g_uiW / 2, y + 195 * scale, 27 * scale, COL_DIM,
-           spanish ? "Flechas: seleccionar    Enter / A: aceptar    Esc / B: volver"
-                   : "Arrows to select     Enter / A to confirm     Esc / B to go back", 1);
-}
-
 // ================================================================ join screen
 // The first device that presses joins as Player 1, the next one as Player 2 (and 3, 4 in the
 // 3- and 4-player modes). The join order determines who drives in each view.
@@ -654,17 +582,21 @@ static void DetectGamePad() {
 
 static void UpdateAndDrawMenus() {
     if (SplitRaceSetup()) DetectGamePad();
+    UpdateDiscWindowAudio();
+    UpdateDiscStartup();
     if (unlimited_discx::MusicActive()) ApplyDiscVolume();
     if (g_discxOpen && (*G::pGameFlowState != 3 ||
         ((void* (__cdecl*)(const char*))0x591e90)("MainMenu_Sub.fng") != g_discxOwner))
         CloseDiscScreen(false);
-    bool any = g_joinActive || g_ctlActive || customTrackSwitch.frontend;
+    const bool any = g_joinActive || g_ctlActive;
     g_inputBlocked = any;
     if (g_discxOpen) {
+        const auto area = DiscClientViewport();
+        if (area.width < 32 || area.height < 32 || !GameHasFocus()) return;
         const auto now = unlimited_discx::NowPlaying();
-        UpdateDiscScreen(DiscScreenLayout(g_uiW, g_uiH), now);
+        UpdateDiscScreen(DiscScreenLayout(area.width, area.height), now);
         if (g_discxOpen && UIBegin()) {
-            DrawDiscScreen(DiscScreenLayout(g_uiW, g_uiH), now);
+            DrawDiscScreen(area, DiscScreenLayout(area.width, area.height), now);
             UIEnd();
         }
         return;
@@ -672,16 +604,15 @@ static void UpdateAndDrawMenus() {
     if (!any) return;
     if (g_joinActive) UpdateJoinScreen();
     if (g_ctlActive) UpdateControlsScreen();
-    if (customTrackSwitch.frontend) UpdateCustomPlayerChoice();
-    if (!g_joinActive && !g_ctlActive && !customTrackSwitch.frontend) return;
+    if (!g_joinActive && !g_ctlActive) return;
     if (!BuildFont() || !UIBegin()) return;
     if (g_joinActive) DrawJoinScreen();
     if (g_ctlActive) DrawControlsScreen();
-    if (customTrackSwitch.frontend) DrawCustomPlayerChoice();
     UIEnd();
 }
 static void ReleaseUIResources() {
     if (g_uiSB) { g_uiSB->Release(); g_uiSB = nullptr; }
     if (g_fontTex) { g_fontTex->Release(); g_fontTex = nullptr; }
     if (g_discxTextLayer) { g_discxTextLayer->Release(); g_discxTextLayer = nullptr; }
+    ReleaseDiscArtwork();
 }

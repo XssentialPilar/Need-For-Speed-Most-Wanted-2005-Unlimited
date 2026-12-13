@@ -185,21 +185,34 @@ public:
         movie_pass::VkRequire(vk.DeviceWaitIdle(vk.device),"Wait for outstanding Vulkan movie work");
     }
     void Submit(VkCommandBuffer cmd,VkSemaphore wait,UINT64 waitValue,VkSemaphore signal,UINT64 signalValue,
-                VkFence complete = VK_NULL_HANDLE) const {
+                VkFence complete = VK_NULL_HANDLE,VkSemaphore source = VK_NULL_HANDLE,UINT64 sourceValue = 0,
+                UINT64 previousRead = 0) const {
         using namespace movie_pass;
+        std::array<VkSemaphore,3> waits{};
+        std::array<UINT64,3> values{};
+        uint32_t waitCount=0;
+        const auto append=[&](VkSemaphore semaphore,UINT64 value) {
+            if (!semaphore) return;
+            waits[waitCount]=semaphore;
+            values[waitCount++]=value;
+        };
+        append(wait,waitValue);
+        append(source,sourceValue);
+        if (previousRead) append(signal,previousRead);
         auto timeline = VkInfo<VkTimelineSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO);
-        timeline.waitSemaphoreValueCount = wait ? 1 : 0;
-        timeline.pWaitSemaphoreValues = &waitValue;
+        timeline.waitSemaphoreValueCount = waitCount;
+        timeline.pWaitSemaphoreValues = values.data();
         timeline.signalSemaphoreValueCount = signal ? 1 : 0;
         timeline.pSignalSemaphoreValues = &signalValue;
         auto submit = VkInfo<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
         submit.pNext = &timeline;
         submit.commandBufferCount = cmd ? 1 : 0;
         submit.pCommandBuffers = &cmd;
-        const VkPipelineStageFlags stages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        const VkPipelineStageFlags stages[]{VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
         submit.waitSemaphoreCount = timeline.waitSemaphoreValueCount;
-        submit.pWaitSemaphores = &wait;
-        submit.pWaitDstStageMask = &stages;
+        submit.pWaitSemaphores = waits.data();
+        submit.pWaitDstStageMask = stages;
         submit.signalSemaphoreCount = timeline.signalSemaphoreValueCount;
         submit.pSignalSemaphores = &signal;
         VkRequire(vk.QueueSubmit(vk.queue,1,&submit,complete),"Submit shared Vulkan movie layer");

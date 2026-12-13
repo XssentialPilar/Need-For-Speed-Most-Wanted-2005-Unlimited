@@ -1,5 +1,6 @@
 #pragma once
 #include "scene_movie_state.hpp"
+#include "scene_movie_surface.hpp"
 #include "shared_device11.hpp"
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
@@ -22,6 +23,8 @@ class Gpu11 {
         Com<ID3D11RenderTargetView> rtv[2];
         Com<ID3D11RenderTargetView> sharedRtv[2];
         Com<ID3D11ShaderResourceView> multiView[2];
+        Com<ID3D12Resource> filmSource;
+        Com<ID3D11ShaderResourceView> filmView;
         Com<ID3D12DescriptorHeap> srv;
         Com<ID3D12PipelineState> pipeline;
         D3D12_RENDER_TARGET_BLEND_DESC blend{};
@@ -59,22 +62,49 @@ public:
         for (auto& layer:layers)
             Require(owner->CreateDescriptorHeap(&heap,__uuidof(ID3D12DescriptorHeap),layer.srv.AsVoid()),"Create movie layer descriptors");
     }
-    ~Gpu11() { target.Drain(); }
+    ~Gpu11() { target.Drain(); relay.reset(); }
     ID3D12Device* Device() const {return target.Device();}
     UINT64 uploads{};
+    UINT64 GpuCopyCount() const {return relay?relay->CopyCount():0;}
     bool Draw(scene_hud::Interop* interop, IDirect3DSurface9* dest, const D3DSURFACE_DESC& desc,
-              const State& state, const Vertex* quad, const Decoded& decoded) {
+              const State& state, const Vertex* quad, const Decoded& decoded,
+              IDirect3DSurface9* source = nullptr, UINT64 stamp = 0, bool* executed = nullptr) {
+        if (source && state.srgbSample) return false;
         unsigned used=0;
         const bool drew=target.DrawSurface(interop,dest,desc,[&](unsigned index,ID3D12GraphicsCommandList* cmd,
-                      DXGI_FORMAT format,DXGI_SAMPLE_DESC samples,D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+                      DXGI_FORMAT format,DXGI_SAMPLE_DESC samples,D3D12_CPU_DESCRIPTOR_HANDLE rtv,ID3D12Resource*) {
             used=index;
             Layer& layer=layers[index];
             PrepareLayer(layer,desc,format,samples,state);
             if (layer.lastRead)
                 Require(context->Wait(consumed.video.Get(),layer.lastRead),"Wait for compositor to release shared video");
-            Render(layer,state,quad,decoded);
+            unsigned relayIndex=index;
+            if (source) {
+                if (!relay) {
+                    auto next = std::make_unique<FilmRelay>(Device());
+                    SharedHandle handle;
+                    Require(Device()->CreateSharedHandle(next->ReadyFence(),nullptr,GENERIC_ALL,nullptr,&handle.value),
+                            "Export GPU film source fence to D3D11");
+                    Require(device->OpenSharedFence(handle.value,__uuidof(ID3D11Fence),sourceReady.AsVoid()),
+                            "Import GPU film source fence in D3D11");
+                    relay=std::move(next);
+                }
+                auto* frame = relay->Copy(interop,target.Queue(),relayIndex,source,stamp);
+                if (layer.filmSource.Get()!=frame) {
+                    SharedHandle handle;
+                    Require(Device()->CreateSharedHandle(frame,nullptr,GENERIC_ALL,nullptr,&handle.value),"Export GPU film image");
+                    Com<ID3D11Texture2D> input;
+                    Require(device->OpenSharedResource1(handle.value,__uuidof(ID3D11Texture2D),input.AsVoid()),"Open GPU film image in D3D11");
+                    Require(device->CreateShaderResourceView(input.Get(),nullptr,layer.filmView.Put()),"Read GPU film image in D3D11");
+                    Com<ID3D12Resource> retain(frame);
+                    layer.filmSource.Swap(retain);
+                }
+                Require(context->Wait(sourceReady.Get(),relay->ReadyValue(relayIndex)),"Wait for GPU film image in D3D11");
+            }
+            Render(layer,state,quad,decoded,source ? layer.filmView.Get() : nullptr);
             Require(context->Signal(written.video.Get(),++writeSerial),"Signal shaded movie");
             context->Flush();
+            if (source) relay->TrackReader(relayIndex,written.modern.Get(),writeSerial);
             Require(target.Queue()->Wait(written.modern.Get(),writeSerial),"Wait for native D3D11 movie pixels");
             for(auto& resource:layer.resource)
                 movie_pass::Transition12(cmd,resource.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -93,7 +123,7 @@ public:
             cmd->DrawInstanced(3,1,0,0);
             for(auto& resource:layer.resource)
                 movie_pass::Transition12(cmd,resource.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
-        });
+        },nullptr,executed,12);
         if (drew) {
             const UINT64 serial=++readSerial;
             // DrawSurface has already submitted the composition. In the rare
@@ -169,7 +199,7 @@ private:
         std::memcpy(mapped.pData,data,bytes);
         context->Unmap(buffer,0);
     }
-    void Render(Layer& layer,const State& state,const Vertex* quad,const Decoded& decoded) {
+    void PrepareDecodedSource(const State& state,const Decoded& decoded) {
         if (!input.Get() || width!=decoded.width || height!=decoded.height || opaque!=state.forceOpaque) {
             D3D11_TEXTURE2D_DESC d{};
             d.Width=decoded.width;d.Height=decoded.height;d.ArraySize=d.MipLevels=d.SampleDesc.Count=1;
@@ -188,6 +218,12 @@ private:
         if (stamp!=decoded.stamp) {
             context->UpdateSubresource(input.Get(),0,nullptr,decoded.bgra.data(),width*4,0);
             stamp=decoded.stamp;++uploads;
+        }
+    }
+    void Render(Layer& layer,const State& state,const Vertex* quad,const Decoded& decoded,ID3D11ShaderResourceView* source) {
+        if (!source) {
+            PrepareDecodedSource(state,decoded);
+            source=(state.srgbSample?srgbView:linearView).Get();
         }
         D3D11_SAMPLER_DESC samplerDesc{};
         static_assert(sizeof(samplerDesc)==sizeof(state.sampler));
@@ -209,7 +245,7 @@ private:
         const D3D11_VIEWPORT vp{float(v.X),float(v.Y),float(v.Width),float(v.Height),v.MinZ,v.MaxZ};
         context->RSSetViewports(1,&vp);context->RSSetScissorRects(1,&state.scissor);context->RSSetState(raster.Get());
         const UINT stride=sizeof(Vertex),offset=0;
-        auto* vb=vertices.Get();auto* cb=constants.Get();auto* srv=(state.srgbSample?srgbView:linearView).Get();
+        auto* vb=vertices.Get();auto* cb=constants.Get();
         auto* s=sampler.Get();
         auto* targets=layer.samples.Count>1 ? layer.rtv : layer.sharedRtv;
         ID3D11RenderTargetView* rtvs[]{targets[0].Get(),targets[1].Get()};
@@ -217,7 +253,7 @@ private:
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vs.Get(),nullptr,0);context->PSSetShader(ps.Get(),nullptr,0);
         context->VSSetConstantBuffers(0,1,&cb);context->PSSetConstantBuffers(0,1,&cb);
-        context->PSSetShaderResources(0,1,&srv);context->PSSetSamplers(0,1,&s);
+        context->PSSetShaderResources(0,1,&source);context->PSSetSamplers(0,1,&s);
         // The video shader writes alpha >= 0.5 for all covered samples.
         const float clear[]{0,0,0,0};
         context->ClearRenderTargetView(rtvs[0],clear);
@@ -240,6 +276,8 @@ private:
         }
     }
     scene_hud::NativeHudPass target;
+    std::unique_ptr<FilmRelay> relay;
+    Com<ID3D11Fence> sourceReady;
     Timeline written,consumed;
     UINT64 writeSerial{},readSerial{},stamp{};
     UINT width{},height{};

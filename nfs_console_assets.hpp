@@ -8,6 +8,10 @@ FileOpen openGameFile = nullptr;
 bool consoleTrack = false;
 unsigned consoleVault = 0;
 bool consolePlatforms = false;
+// Console showroom packages reference the sky pass and texture IDs of World360.
+bool shaderTexturesSelected = false;
+
+bool UseConsoleShowrooms() { return consolePlatforms && shaderTexturesSelected; }
 volatile LONG trackOpened = 0;
 volatile LONG vaultOpened = 0;
 
@@ -62,7 +66,7 @@ void ReportConsoleAsset(volatile LONG& counter, const char* name) {
 }
 
 void SelectPlatformReflections() {
-    if (!consolePlatforms || !openGameFile) return;
+    if (!UseConsoleShowrooms() || !openGameFile) return;
     constexpr char stock[] = "GLOBAL\\DYNTEX.BIN";
     static constexpr char console[] = "GLOBAL\\DYNTEX36.BIN";
     constexpr std::uintptr_t filenameRva = 0x4a866c, pointerRva = 0x4f7ed4;
@@ -79,8 +83,6 @@ void SelectPlatformReflections() {
     }
 }
 
-// The two collections are a pair. Moving the four sky IDs requires both archives.
-bool shaderTexturesSelected = false;
 
 bool WorldTextureArchivesReady() {
     if (!openGameFile || !GetPrivateProfileIntW(L"Graphics", L"X360ShaderTextures", 1, settingsPath)) return false;
@@ -262,7 +264,7 @@ HANDLE WINAPI OpenConsoleAsset(const char* path, DWORD access, DWORD share, LPSE
                 CloseHandle(file);
             }
         }
-        if (consolePlatforms) {
+        if (UseConsoleShowrooms()) {
             const auto file = OpenConsolePlatform(path, filename, access, share, security, creation, flags, model);
             if (file != INVALID_HANDLE_VALUE) return file;
         }
@@ -301,7 +303,8 @@ void __cdecl BuildConsoleShadowDirection(float* destination, const float* sun) {
 
 void InstallConsoleShadowDirection() {
     if (GetPrivateProfileIntW(L"Graphics", L"X360ShadowAngle", 1, settingsPath))
-        RedirectCall(0x2e455a, 0x5f490, reinterpret_cast<std::uintptr_t>(&BuildConsoleShadowDirection));
+        consoleShadowAngleActive =
+            RedirectCall(0x2e455a, 0x5f490, reinterpret_cast<std::uintptr_t>(&BuildConsoleShadowDirection));
 }
 
 // __fastcall preserves the retail method's ECX and two stack arguments.

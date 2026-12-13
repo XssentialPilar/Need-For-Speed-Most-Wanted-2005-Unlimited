@@ -2,8 +2,10 @@
 
 #include <windows.h>
 #include <dinput.h>
+#include "nfs_controller.hpp"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -19,6 +21,11 @@ constexpr std::uintptr_t getSettingsRva = 0x2e99a0;
 constexpr std::uintptr_t gameFlowRva = 0x525e90;
 std::uintptr_t imageBase = 0;
 std::recursive_mutex feedbackMutex;
+
+ULONGLONG FeedbackTime() {
+    using namespace std::chrono;
+    return static_cast<ULONGLONG>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
 
 template<typename T>
 T& Field(void* object, std::size_t offset) {
@@ -57,11 +64,9 @@ public:
         const auto left = static_cast<std::uint16_t>(Unit(low) * 65535.0f);
         const auto right = static_cast<std::uint16_t>(Unit(high) * 65535.0f);
         const bool active = left || right;
-        if (!active && !running) return true;
-        if (active && now < refreshAt) return true;
-        // Limit updates to 40 Hz. Finite effects expire if rendering or
-        // simulation stalls, even before the game can send a stop command.
-        refreshAt = now + 25;
+        // Always pass stops and restarts. Refresh a steady effect before
+        // its 125 ms expiry, even if the throttle and road are unchanged.
+        if (!rate.Due(now,left,right)) return true;
         const bool success = haptic ?
             (active ? playHapticRumble(haptic, std::max(low, high), duration) : stopHapticRumble(haptic)) :
             rumbleGamepad(gamepad, left, right, active ? duration : 0);
@@ -81,7 +86,7 @@ public:
         if (gamepad) closeGamepad(gamepad);
         gamepad = nullptr;
         running = false;
-        refreshAt = 0;
+        rate = {};
         checkAt = 0;
     }
 
@@ -164,13 +169,14 @@ private:
     bool loaded = false;
     bool hapticsInitialized = false;
     bool running = false;
-    ULONGLONG refreshAt = 0;
+    pad_precision::MotorRate rate{};
     ULONGLONG checkAt = 0;
 };
 
 struct DrivingFeedback {
     void** vtable;
     MotorOutput motors;
+    pad_precision::Envelope envelope{};
     float road = 0.0f, slip = 0.0f, skid = 0.0f, rpm = 0.0f;
     bool nitrous = false, gearShift = false, damage = false;
     bool previousShift = false, previousDamage = false;
@@ -187,10 +193,11 @@ struct DrivingFeedback {
 
     void Stop() {
         ClearFrame();
+        envelope = {};
         impulse = 0.0f;
         impulseUntil = 0;
         previousShift = previousDamage = false;
-        motors.Set(0.0f, 0.0f, GetTickCount64());
+        motors.Set(0.0f, 0.0f, FeedbackTime());
     }
 
     void Jolt(float strength, ULONGLONG now) {
@@ -206,10 +213,8 @@ struct DrivingFeedback {
         previousShift = gearShift;
         previousDamage = damage;
         const float hit = impulseUntil > now ? impulse * Unit(float(impulseUntil - now) / 180.0f) : 0.0f;
-        const float low = std::max({hit, road * 0.5f, slip * 0.46f, nitrous ? 0.3f : 0.0f});
-        const float high = std::max({hit * 0.58f, road * 0.26f, skid * 0.55f, rpm,
-                                     nitrous ? 0.22f : 0.0f});
-        motors.Set(low, high, now);
+        envelope.Update(now,road,slip,skid,rpm,nitrous,hit,pad_precision::settings.vibration);
+        motors.Set(envelope.low,envelope.high,now);
     }
 };
 
@@ -219,7 +224,7 @@ void __fastcall Pause(DrivingFeedback* self) { self->Stop(); }
 // end of the update. Slot 2 has no stack arguments in the PC build.
 void __fastcall Resume(DrivingFeedback*) {}
 void __fastcall Begin(DrivingFeedback* self) { self->ClearFrame(); }
-void __fastcall End(DrivingFeedback* self) { self->Mix(GetTickCount64()); }
+void __fastcall End(DrivingFeedback* self) { self->Mix(FeedbackTime()); }
 
 void __fastcall Road(DrivingFeedback* self, void*, int, void* surface, float speed) {
     if (!surface) return;
@@ -250,7 +255,7 @@ void __fastcall Collision(DrivingFeedback* self, void*, const void* info, int pl
     const auto* bytes = static_cast<const std::uint8_t*>(info);
     float speedChange{};
     std::memcpy(&speedChange, bytes + ((playerIsA & 0xff) ? 0x5c : 0x6c), sizeof(speedChange));
-    self->Jolt(Unit((std::fabs(speedChange) - 1.0f) / 12.0f), GetTickCount64());
+    self->Jolt(Unit((std::fabs(speedChange) - 1.0f) / 12.0f), FeedbackTime());
 }
 
 void* feedbackTable[] = {
@@ -287,15 +292,22 @@ bool UsePrimaryPad(void* player) {
     if (!joystick) return false;
     auto* device = Field<IDirectInputDevice8A*>(joystick, 0x218);
     if (!device) return false;
-    const auto now = GetTickCount64();
+    const auto now = FeedbackTime();
     if (device == feedback.gameDevice && feedback.motors.CheckConnection(now)) return true;
+    if (feedback.gameDevice) {
+        feedback.Stop();
+        feedback.motors.Close();
+        feedback.gameDevice = nullptr;
+        feedback.retryAt = 0;
+    }
     if (now < feedback.retryAt) return false;
     feedback.retryAt = now + 750;
     DIDEVICEINSTANCEA info{};
     info.dwSize = sizeof(info);
-    if (FAILED(device->GetDeviceInfo(&info)) || std::memcmp(info.guidInstance.Data4, "XIDIVC", 6) != 0) return false;
-    const auto xidiIndex = static_cast<int>(info.guidInstance.Data1 >> 16) - 1;
-    if (xidiIndex < 0 || xidiIndex >= 16) return false;
+    if (FAILED(device->GetDeviceInfo(&info))) return false;
+    bool physical = false;
+    const int xidiIndex = UnlimitedController::Detail::ResolvePad(info,&physical);
+    if (xidiIndex < 0 || (physical && !UnlimitedController::Detail::UsesUnlimitedMapper())) return false;
     const bool opened = feedback.motors.Open(xidiIndex);
     if (opened) feedback.gameDevice = device;
     return opened;
@@ -307,10 +319,11 @@ DrivingFeedback* FeedbackForPlayer(void* player) {
     const int slot = unlimited_split_screen::FeedbackPad(Field<const int>(player, 0x64));
     if (slot < 0 || slot >= 4) return nullptr;
     auto& target = splitFeedback[slot];
-    const auto now = GetTickCount64();
+    const auto now = FeedbackTime();
     if (!target.motors.CheckConnection(now)) {
         if (now < target.retryAt) return nullptr;
         target.retryAt = now + 750;
+        target.Stop();
         if (!target.motors.Open(slot)) return nullptr;
     }
     target.lastUpdate = now;
@@ -415,7 +428,7 @@ inline void Service() {
         target.motors.Close();
     };
     if (!active || split) close(feedback);
-    const auto now = GetTickCount64();
+    const auto now = FeedbackTime();
     for (auto& target : splitFeedback)
         if (!split || now - target.lastUpdate > 250) close(target);
 }

@@ -24,6 +24,7 @@ void __cdecl ConfigureWorldViews() {
 }
 
 void __cdecl DrawWorldViews() {
+    unlimited_material_occlusion::RefreshBindings(trackedDevice);
     const auto draw = reinterpret_cast<ScenePass>(rendererBase + 0x2ff20);
     if (unlimited_split_screen::DrawingPlayerPane()) {
         // Each Unlimited pane owns view 1 for the duration of its render. Use
@@ -80,6 +81,48 @@ bool SkipUnusedWorldShadowSurface() {
     constexpr std::uint8_t jump[]{0xeb, sizeof(expected) - 2};
     return std::memcmp(instruction, expected, sizeof(expected)) == 0 &&
            WriteCodeBytes(instruction, jump, sizeof(jump));
+}
+
+void __cdecl ReleaseWorldDisplayBindings() {
+    // The component releases its own references to these render textures,
+    // but its D3DX effect parameters keep independent references.
+    constexpr struct { std::uintptr_t owner, handle, texture; } bindings[] = {
+        {0x5e388, 0x5e40c, 0x61144}, {0x5da50, 0x5dad4, 0x61144},
+        {0x5cb90, 0x5cc14, 0x61158}, {0x5e560, 0x5e5e4, 0x61158},
+        {0x5e738, 0x5e798, 0x61124},
+    };
+    using ReadTexture = HRESULT (WINAPI*)(void*, const char*, IDirect3DBaseTexture9**);
+    for (const auto& binding : bindings) {
+        auto* texture = *reinterpret_cast<IDirect3DBaseTexture9* const*>(rendererBase + binding.texture);
+        auto* owner = *reinterpret_cast<const char* const* const*>(rendererBase + binding.owner);
+        auto* handle = *reinterpret_cast<const char* const*>(rendererBase + binding.handle);
+        if (!texture || !owner || !*owner || !handle) continue;
+        auto* effect = *reinterpret_cast<void* const*>(*owner + 0x48);
+        if (!effect) continue;
+        auto** methods = *reinterpret_cast<void***>(effect);
+        movie_pass::Com<IDirect3DBaseTexture9> bound;
+        if (SUCCEEDED(reinterpret_cast<ReadTexture>(methods[0xd4 / sizeof(void*)])(effect, handle, bound.Put())) &&
+            bound.Get() == texture)
+            reinterpret_cast<unlimited_textures::EffectBind>(methods[0xd0 / sizeof(void*)])(effect, handle, nullptr);
+    }
+}
+
+bool RouteWorldDisplayRecovery() {
+    // The original World360 wrapper rebinds textures even if Reset fails.
+    // Move its post-reset work into the common rebuild for both callers.
+    constexpr std::uintptr_t wrapper = 0x35110;
+    constexpr std::uintptr_t rebind = 0x35170;
+    constexpr std::uint8_t expected[] = {
+        0x51,0xb8,0xd0,0xb0,0x6d,0,0xff,0xd0,0xe8,0x53,0,0,0,0x59,0xc3
+    };
+    const auto image = rendererBase;
+    if (!image) return false;
+    if (std::memcmp(reinterpret_cast<const void*>(image + wrapper), expected, sizeof(expected)) ||
+        !RedirectCall(0x2e72c1, image + wrapper - reinterpret_cast<std::uintptr_t>(engine),
+                      reinterpret_cast<std::uintptr_t>(&RebuildGameDisplay))) return false;
+    releaseWorldDisplayBindings = &ReleaseWorldDisplayBindings;
+    restoreWorldDisplayBindings = reinterpret_cast<ScenePass>(image + rebind);
+    return true;
 }
 
 const char* SelectWorldRenderer() {

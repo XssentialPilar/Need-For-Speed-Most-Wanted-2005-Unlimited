@@ -20,7 +20,12 @@ param(
     [string]$DiscxPayload,
     [string]$HevcInclude,
     [string]$HevcBundle,
-    [string]$ScratchDirectory = ([IO.Path]::GetTempPath())
+    [string]$HbaoRuntime,
+    [string]$MaterialOcclusionPack,
+    [string]$RoadSurfacesPack,
+    [string]$SolarOccluderDirectory,
+    [string]$ScratchDirectory = ([IO.Path]::GetTempPath()),
+    [string]$VerifiedCinematicCatalog
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +60,9 @@ if ($ConsoleUpdateOnly -and (-not $XboxComplexDirectory -or $RuntimeOnly -or $in
 if ($NtscMovieBundle -and ($Compact -or $RuntimeOnly -or $ConsoleUpdateOnly -or
     -not $includeRemaster -or -not $XboxComplexDirectory)) {
     throw '-NtscMovieBundle requires the full setup with the console pack and 8K remaster.'
+}
+if ($VerifiedCinematicCatalog -and (!$NtscMovieBundle -or !$HevcBundle)) {
+    throw 'A separate verified catalog requires both HEVC and NTSC movie roots.'
 }
 if ($VehicleBundle -and -not $NtscMovieBundle) {
     throw '-VehicleBundle requires the Full Edition with disk spanning enabled.'
@@ -111,6 +119,30 @@ try {
     } else {
         & (Join-Path $project 'build.ps1') -OutputFile $runtime -XboxGlobal $XboxGlobal -XboxMaterials $materials -XboxBarriers $console -XboxPlatformLights $platformLights -XboxWorldGlobal $worldGlobal -HevcInclude $HevcInclude
     }
+    $aoVendor = Join-Path $project 'third-party/ambient-occlusion'
+    $aoDestination = Join-Path $stage 'AmbientOcclusion'
+    [void][IO.Directory]::CreateDirectory($aoDestination)
+    $hbaoChecksums = [ordered]@{
+        'GFSDK_SSAO_D3D11.win32.dll' = 'E43E9B92322017B9F6555028D26A1FC34E397DE587D2BC60B670AC2683A6D908'
+        'GFSDK_SSAO_D3D12.win32.dll' = '7C7720D094EA618ACC1FBD50D53CA2F2F6C498D4AF0A42B667CE9DD41D94B566'
+    }
+    $revision = 'ea2885cfa9e07784648a028fdd0cb48a4c85da05'
+    foreach ($hbaoName in $hbaoChecksums.Keys) {
+        $hbaoDll = Join-Path $aoDestination $hbaoName
+        $hbaoSource = Join-Path $project "dist/ambient-occlusion/upstream/HBAOPlus/lib/$hbaoName"
+        if ($HbaoRuntime -and $hbaoName -eq 'GFSDK_SSAO_D3D11.win32.dll') { $hbaoSource = $HbaoRuntime }
+        if (Test-Path -LiteralPath $hbaoSource -PathType Leaf) {
+            Copy-Item -LiteralPath $hbaoSource -Destination $hbaoDll
+        } else {
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/NVIDIAGameWorks/HBAOPlus/$revision/lib/$hbaoName" -OutFile $hbaoDll
+        }
+        if ((Get-FileHash -LiteralPath $hbaoDll).Hash -ne $hbaoChecksums[$hbaoName]) {
+            throw "The HBAO+ runtime $hbaoName does not match the verified NVIDIA release."
+        }
+    }
+    Copy-Item -LiteralPath (Join-Path $aoVendor 'hbao/LICENSE.txt') -Destination (Join-Path $aoDestination 'NVIDIA-HBAOPlus-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $aoVendor 'cacao/license.txt') -Destination (Join-Path $aoDestination 'AMD-CACAO-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $aoVendor 'cacao/NOTICES.txt') -Destination (Join-Path $aoDestination 'AMD-CACAO-NOTICES.txt')
     if ($DiscxPayload) {
         $discxSource = (Resolve-Path -LiteralPath $DiscxPayload).Path
         $discxDir = Join-Path $stage 'Discx'
@@ -136,11 +168,101 @@ try {
 
     if (-not $ConsoleUpdateOnly -and -not (Test-Path -LiteralPath (Join-Path $LegacyUcrt 'ucrtbase.dll') -PathType Leaf)) { throw "Missing the Windows SDK x86 UCRT redistributable: $LegacyUcrt" }
     $defines = @("/DBuildPayload=$stage", "/DLegacyUcrt=$LegacyUcrt")
+    if ($MaterialOcclusionPack) {
+        $materialPack = (Resolve-Path -LiteralPath $MaterialOcclusionPack).Path
+        $materialTarget = Join-Path $stage 'MaterialOcclusion.bin'
+        Copy-Item -LiteralPath $materialPack -Destination $materialTarget
+        Push-Location $PSScriptRoot
+        try {
+            & py.exe -3 -c 'import sys; from pathlib import Path; from remaster_texture_bank import bank; from compile_textures import L8; sys.exit(not all(a.format == L8 for a in bank(Path(sys.argv[1])).values()))' $materialTarget
+            if ($LASTEXITCODE) { throw 'The material occlusion pack is invalid.' }
+        } finally {
+            Pop-Location
+        }
+        $defines += '/DEmbeddedMaterialOcclusion'
+    }
+    if ($RoadSurfacesPack) {
+        $roadPack = (Resolve-Path -LiteralPath $RoadSurfacesPack).Path
+        $roadTarget = Join-Path $stage 'RoadSurfaces.bin'
+        Copy-Item -LiteralPath $roadPack -Destination $roadTarget
+        Push-Location $PSScriptRoot
+        try {
+            & py.exe -3 -c 'import sys; from pathlib import Path; from remaster_texture_bank import bank; assert all(a.format in (0x31545844, 0x35545844) for a in bank(Path(sys.argv[1])).values())' $roadTarget
+            if ($LASTEXITCODE) { throw 'The road surfaces pack is invalid.' }
+        } finally {
+            Pop-Location
+        }
+        $defines += '/DEmbeddedRoadSurfaces'
+    }
+    if ($SolarOccluderDirectory) {
+        $solarRoot = (Resolve-Path -LiteralPath $SolarOccluderDirectory).Path
+        foreach ($name in @('SolarOccluders.bin','SolarOccluders360.bin')) {
+            $source = Join-Path $solarRoot $name
+            if ($name -eq 'SolarOccluders360.bin' -and !(Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+            $destination = Join-Path $stage $name
+            Copy-Item -LiteralPath $source -Destination $destination
+            Push-Location $PSScriptRoot
+            try {
+                & py.exe -3 -c 'from pathlib import Path; import sys; from stage_solar_occluders import check_pack; sys.exit(not check_pack(Path(sys.argv[1])))' $destination
+                if ($LASTEXITCODE) { throw "Invalid solar occluder pack: $name" }
+            } finally {
+                Pop-Location
+            }
+        }
+        $defines += '/DEmbeddedSolarOccluders'
+        if (Test-Path -LiteralPath (Join-Path $stage 'SolarOccluders360.bin') -PathType Leaf) {
+            $defines += '/DEmbeddedConsoleSolarOccluders'
+        }
+    }
     if ($HevcBundle) {
         $hevcRoot = (Resolve-Path -LiteralPath $HevcBundle).Path
+        $catalogPath = if ($VerifiedCinematicCatalog) {
+            (Resolve-Path -LiteralPath $VerifiedCinematicCatalog -ErrorAction Stop).ProviderPath
+        } else { Join-Path $hevcRoot 'integration-verified.json' }
+        $fullMovies = (Test-Path -LiteralPath $catalogPath -PathType Leaf) -and
+                      (Test-Path -LiteralPath (Join-Path $hevcRoot 'MOVIES_HEVC') -PathType Container)
+        if ($VerifiedCinematicCatalog -and !$fullMovies) {
+            throw 'The verified remaster catalog needs a MOVIES_HEVC directory.'
+        }
+        if ($fullMovies) {
+            if (!$NtscMovieBundle) { throw 'The full HEVC catalog requires its matching -NtscMovieBundle.' }
+            $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            # A final installation has both media directories, but not the temporary
+            # NTSC staging manifest. Use the audited catalog as the source of hashes.
+            # Each VP6 file is still verified against disk and the stock filename set.
+            if ($VerifiedCinematicCatalog) {
+                $tracks = @{ movies = @(foreach ($item in $catalog.files) {
+                    [pscustomobject]@{ name = $item.companion; sha256 = $item.companion_sha256 }
+                }) }
+            } else {
+                $tracks = Get-Content -LiteralPath (Join-Path $NtscMovieBundle 'archivos.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
+            $audioHashes = @{}
+            foreach ($track in $tracks.movies) { $audioHashes.Add($track.name, $track.sha256) }
+            if ($catalog.size -ne '3840x2160' -or $catalog.fps -ne 30 -or $catalog.scenes -ne 32 -or
+                $catalog.files.Count -ne $audioHashes.Count -or $catalog.files.Count -ne 69) { throw 'Incomplete 4K catalog.' }
+            $hevcRoot = Join-Path $hevcRoot 'MOVIES_HEVC'
+            $masters = @{}
+            $movieEntries = foreach ($movie in $catalog.files) {
+                $name = $movie.filename
+                $voice = $movie.companion
+                if ($name -notmatch '^[a-z0-9_]+_(pal|ntsc)\.mp4$' -or $voice -ne [IO.Path]::ChangeExtension($name, '.vp6') -or
+                    $movie.video_sha256 -notmatch '^[a-f0-9]{64}$' -or !$audioHashes.ContainsKey($voice) -or
+                    $audioHashes[$voice] -ne $movie.companion_sha256) { throw "Invalid 4K cinematic or localized track: $name" }
+                $audioHashes.Remove($voice)
+                $source = Join-Path $hevcRoot $name
+                $hash = (Get-FileHash -LiteralPath $source).Hash
+                if ($hash -ne $movie.video_sha256) { throw "4K cinematic checksum mismatch: $name" }
+                if (!$masters.ContainsKey($hash)) { $masters[$hash] = $source }
+                'Source: "{0}"; DestDir: "{{app}}\MOVIES_HEVC"; DestName: "{1}"; Flags: ignoreversion nocompression; Check: NeedsHevcMovie(''{1}'', ''{2}'', ''{3}''); BeforeInstall: BackupOriginal(''MOVIES_HEVC\{1}'')' -f $masters[$hash], $name, $voice, $hash
+            }
+            if ($audioHashes.Count -or $masters.Count -ne $catalog.scenes) { throw 'Incomplete localized HEVC catalog.' }
+            $movieInclude = Join-Path $stage 'EmbeddedHevcCatalog.iss'
+            [IO.File]::WriteAllLines($movieInclude, [string[]]$movieEntries, [Text.UTF8Encoding]::new($true))
+            $defines += "/DEmbeddedHevcCatalog=$movieInclude"
+        }
         $hevcTarget = Join-Path $stage 'MOVIES_HEVC'
         $approvedFiles = @(
-            'ealogo_spanish_pal.mp4',
             'codec/avcodec-62.dll',
             'codec/avformat-62.dll',
             'codec/avutil-60.dll',
@@ -149,6 +271,7 @@ try {
             'codec/FFmpeg-source.sha256',
             'codec/build_hevc_codec.sh'
         )
+        if (!$fullMovies) { $approvedFiles += 'ealogo_spanish_pal.mp4' }
         foreach ($file in $approvedFiles) {
             $target = Join-Path $hevcTarget $file
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
@@ -194,7 +317,9 @@ try {
     if ($NtscMovieBundle) {
         $bundle = (Resolve-Path -LiteralPath $NtscMovieBundle).Path
         $movieSource = Join-Path $bundle 'MOVIES_HD'
-        $movieManifest = Get-Content -LiteralPath (Join-Path $bundle 'archivos.json') -Raw | ConvertFrom-Json
+        $movieManifest = if ($VerifiedCinematicCatalog) { $tracks } else {
+            Get-Content -LiteralPath (Join-Path $bundle 'archivos.json') -Raw | ConvertFrom-Json
+        }
         $originals = Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'MOVIES') -File -Filter '*.vp6'
         $remaining = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($original in $originals) {

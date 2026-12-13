@@ -1147,7 +1147,6 @@ static void XformHudPoly(float* p, float* save) {
     const bool racePanel = g_hudPiece == SplitHudPiece::RacePanel;
     const float panelScale = std::clamp(1.0f + .14f * (w / h - 4.0f / 3.0f), .90f, 1.05f);
     const float scale = racePanel ? hudScale * panelScale : hudScale;
-    const float margin = std::min(w, h) * .035f;
     const float aspect = width / height;
     const float feX = std::min(1.0f, (4.0f/3.0f) / aspect);
     const float feY = std::min(1.0f, aspect / (4.0f/3.0f));
@@ -1157,8 +1156,13 @@ static void XformHudPoly(float* p, float* save) {
         g_hudAx = racePanel ? 2 : g_hudMapTile || x < 216 ? 0 : x > 424 ? 2 : 1;
         g_hudAy = racePanel ? 0 : g_hudMapTile || y > 310 ? 2 : y < 170 ? 0 : 1;
     }
-    const float originX = g_hudAx == 0 ? margin : g_hudAx == 2 ? w - margin - 640*scale : (w - 640*scale)*.5f;
-    const float originY = g_hudAy == 0 ? margin : g_hudAy == 2 ? h - margin - 480*scale : (h - 480*scale)*.5f;
+    // The FNG quads already carry their original 640x480 edge padding.
+    const float marginX = std::max(0.f, race_hud_layout::SideInset(w, h) - 20.f * scale);
+    const float topMargin = std::max(0.f, race_hud_layout::standingsTop * h -
+                                           race_hud_layout::authoredStandingsTop * scale);
+    const float bottom = std::max(0.f, race_hud_layout::BottomInset(h, g_hudAx == 2) - 20.f * scale);
+    const float originX = g_hudAx == 0 ? marginX : g_hudAx == 2 ? w - marginX - 640*scale : (w - 640*scale)*.5f;
+    const float originY = g_hudAy == 0 ? topMargin : g_hudAy == 2 ? h - bottom - 480*scale : (h - 480*scale)*.5f;
     for (int v = 0; v < 4; ++v) {
         auto& x = p[v*4];
         auto& y = p[v*4+1];

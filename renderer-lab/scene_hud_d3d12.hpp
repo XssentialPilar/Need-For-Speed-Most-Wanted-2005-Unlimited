@@ -28,14 +28,64 @@ struct FactoryOverride {
     UINT queueCount, nodeMask;
 };
 
-// Opt-in only. Normal driver selection stays with the caller.
-inline IDirect3D9* CreateInteropFactory(HMODULE systemD3D9, UINT sdkVersion) {
+class InteropQueues {
+    struct AdapterQueue {
+        Com<ID3D12Device> device;
+        Com<ID3D12CommandQueue> queue;
+    };
+public:
+    std::vector<FactoryOverride> Prepare() {
+        entries.clear();
+        std::vector<FactoryOverride> options;
+        static const auto dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        static const auto d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        const auto createFactory = dxgi ? reinterpret_cast<decltype(&CreateDXGIFactory1)>(
+                                    GetProcAddress(dxgi, "CreateDXGIFactory1")) : nullptr;
+        const auto createDevice = d3d12 ? reinterpret_cast<decltype(&D3D12CreateDevice)>(
+                                   GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
+        Com<IDXGIFactory1> factory;
+        if (createFactory && createDevice && SUCCEEDED(createFactory(__uuidof(IDXGIFactory1), factory.AsVoid()))) {
+            Com<IDXGIAdapter1> adapter;
+            for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.Put())); ++i) {
+                DXGI_ADAPTER_DESC1 desc{};
+                if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+                auto entry = std::make_unique<AdapterQueue>();
+                const D3D12_COMMAND_QUEUE_DESC queue{D3D12_COMMAND_LIST_TYPE_DIRECT, 0, D3D12_COMMAND_QUEUE_FLAG_NONE, 0};
+                if (FAILED(createDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
+                                        entry->device.AsVoid())) ||
+                    FAILED(entry->device->CreateCommandQueue(&queue, __uuidof(ID3D12CommandQueue), entry->queue.AsVoid())))
+                    continue;
+                options.push_back({TRUE, entry->device.Get(), {entry->queue.Get(), nullptr}, 1, 0});
+                entries.push_back(std::move(entry));
+            }
+        }
+        options.push_back({TRUE, nullptr, {}, 0, 0});
+        return options;
+    }
+
+    ID3D12CommandQueue* Queue(ID3D12Device* device) const {
+        // A matching LUID alone cannot tell whether the runtime accepted our queue.
+        for (const auto& entry : entries)
+            if (entry->device.Get() == device) return entry->queue.Get();
+        return nullptr;
+    }
+
+private:
+    std::vector<std::unique_ptr<AdapterQueue>> entries;
+};
+
+// The selected adapter stays with the game's device creation.
+inline IDirect3D9* CreateInteropFactory(HMODULE systemD3D9, UINT sdkVersion, InteropQueues* queues = nullptr) {
     using Create = IDirect3D9* (WINAPI*)(UINT, FactoryOverride*, UINT);
     const auto create = systemD3D9 ? reinterpret_cast<Create>(
         GetProcAddress(systemD3D9, "Direct3DCreate9On12")) : nullptr;
-    FactoryOverride options{};
-    options.enabled = TRUE;
-    return create ? create(sdkVersion, &options, 1) : nullptr;
+    if (!create) return nullptr;
+    if (queues) {
+        auto options = queues->Prepare();
+        if (auto* factory = create(sdkVersion, options.data(), UINT(options.size()))) return factory;
+    }
+    FactoryOverride fallback{TRUE, nullptr, {}, 0, 0};
+    return create(sdkVersion, &fallback, 1);
 }
 
 inline bool SupportsDevice(IDirect3DDevice9* legacy) {
@@ -86,6 +136,18 @@ inline DXGI_FORMAT ColorFormat(D3DFORMAT legacy, DXGI_FORMAT actual) {
     }
 }
 
+inline bool WaitForFence(ID3D12Fence* fence, UINT64 serial, DWORD timeout) {
+    const auto completed = fence->GetCompletedValue();
+    if (completed == UINT64_MAX) return false;
+    if (completed >= serial) return true;
+    const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!event) return false;
+    const bool ready = SUCCEEDED(fence->SetEventOnCompletion(serial, event)) &&
+                       WaitForSingleObject(event, timeout) == WAIT_OBJECT_0;
+    CloseHandle(event);
+    return ready && fence->GetCompletedValue() != UINT64_MAX;
+}
+
 class NativeHudPass {
     static constexpr UINT VertexStride = 20;
     static constexpr UINT MaxVertices = 3072;
@@ -101,9 +163,11 @@ class NativeHudPass {
     };
 
 public:
-    explicit NativeHudPass(ID3D12Device* owner) : device(owner) {
+    explicit NativeHudPass(ID3D12Device* owner, ID3D12CommandQueue* sharedQueue = nullptr)
+        : device(owner), queue(sharedQueue) {
         const D3D12_COMMAND_QUEUE_DESC desc{D3D12_COMMAND_LIST_TYPE_DIRECT, 0, D3D12_COMMAND_QUEUE_FLAG_NONE, 0};
-        Require(device->CreateCommandQueue(&desc, __uuidof(ID3D12CommandQueue), queue.AsVoid()), "Create native HUD queue");
+        if (!queue.Get())
+            Require(device->CreateCommandQueue(&desc, __uuidof(ID3D12CommandQueue), queue.AsVoid()), "Create native HUD queue");
         Require(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), fence.AsVoid()), "Create HUD fence");
         Require(device->CreateRootSignature(0, HudRoot, sizeof(HudRoot), __uuidof(ID3D12RootSignature),
                                             root.AsVoid()), "Create native HUD root signature");
@@ -132,7 +196,7 @@ public:
     bool Draw(Interop* interop, IDirect3DSurface9* surface, const D3DSURFACE_DESC& legacy,
               const HudViewport& viewport, const void* vertices, UINT count) {
         return DrawSurface(interop, surface, legacy, [&](unsigned slot, ID3D12GraphicsCommandList* commands,
-                                 DXGI_FORMAT format, DXGI_SAMPLE_DESC samples, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+                                 DXGI_FORMAT format, DXGI_SAMPLE_DESC samples, D3D12_CPU_DESCRIPTOR_HANDLE handle, ID3D12Resource*) {
             auto& frame = frames[slot];
             if (!frame.pipeline.Get() || frame.format != format || frame.samples.Count != samples.Count ||
                 frame.samples.Quality != samples.Quality) {
@@ -170,12 +234,19 @@ public:
 
     template<class Record>
     bool DrawSurface(Interop* interop, IDirect3DSurface9* surface, const D3DSURFACE_DESC& legacy, Record record,
-                     TargetLease* depth = nullptr, bool* executed = nullptr) {
+                     TargetLease* depth = nullptr, bool* executed = nullptr, DWORD slotWaitMilliseconds = 0,
+                     TargetLease* sampled = nullptr,
+                     D3D12_RESOURCE_STATES sampledState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) {
         const auto completed = fence->GetCompletedValue();
         if (completed == UINT64_MAX) return false;
         unsigned slot = 0;
         while (slot < frames.size() && frames[slot].serial > completed) ++slot;
-        if (slot == frames.size()) return false;
+        if (slot == frames.size()) {
+            const auto earliest = std::min_element(frames.begin(), frames.end(),
+                [](const auto& a, const auto& b) { return a.serial < b.serial; });
+            if (!slotWaitMilliseconds || !WaitForFence(fence.Get(), earliest->serial, slotWaitMilliseconds)) return false;
+            slot = unsigned(earliest - frames.begin());
+        }
         auto& frame = frames[slot];
         TargetLease target(interop, surface, queue.Get());
         const auto desc = target.resource->GetDesc();
@@ -196,9 +267,13 @@ public:
                                      D3D12_RESOURCE_STATE_RENDER_TARGET);
             if (depth) movie_pass::Transition12(commands, depth->resource.Get(), D3D12_RESOURCE_STATE_COMMON,
                                                 D3D12_RESOURCE_STATE_DEPTH_WRITE);
-            record(slot, commands, format, desc.SampleDesc, handle);
+            if (sampled) movie_pass::Transition12(commands, sampled->resource.Get(), D3D12_RESOURCE_STATE_COMMON,
+                                                  sampledState);
+            record(slot, commands, format, desc.SampleDesc, handle, target.resource.Get());
             if (depth) movie_pass::Transition12(commands, depth->resource.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
                                                 D3D12_RESOURCE_STATE_COMMON);
+            if (sampled) movie_pass::Transition12(commands, sampled->resource.Get(), sampledState,
+                                                  D3D12_RESOURCE_STATE_COMMON);
             movie_pass::Transition12(commands, target.resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                                      D3D12_RESOURCE_STATE_COMMON);
         } catch (...) {
@@ -212,16 +287,19 @@ public:
         const UINT64 next = serial + 1;
         Require(queue->Signal(fence.Get(), next), "Signal native game work");
         frame.serial = serial = next;
-        if (depth && FAILED(depth->Return(serial, fence.Get()))) {
-            Drain();
-            depth->RetryCompleted();
-        }
-        const HRESULT returned = target.Return(serial, fence.Get());
-        if (FAILED(returned)) {
+        const bool returnDepth = depth && FAILED(depth->Return(serial, fence.Get()));
+        const bool returnSample = sampled && FAILED(sampled->Return(serial, fence.Get()));
+        const bool returnColor = FAILED(target.Return(serial, fence.Get()));
+        if (returnDepth || returnSample || returnColor) {
             // If the runtime refused the fence, finish our queue's work before
             // attempting a synchronous check-in. Keep the submitted draw singular.
             Drain();
-            Require(interop->ReturnUnderlyingResource(surface, 0, nullptr, nullptr), "Return completed game render target");
+            const auto depthResult = returnDepth ? depth->RetryCompleted() : S_OK;
+            const auto sampledResult = returnSample ? sampled->RetryCompleted() : S_OK;
+            const auto colorResult = returnColor ? target.RetryCompleted() : S_OK;
+            Require(depthResult, "Return completed depth target");
+            Require(sampledResult, "Return completed sampled surface");
+            Require(colorResult, "Return completed game render target");
         }
         return true;
     }

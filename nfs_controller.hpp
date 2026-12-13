@@ -112,12 +112,29 @@ int VirtualPadSlot(const GUID& id) {
     return slot >= 0 && slot < 4 ? slot : -1;
 }
 
-int MenuVirtualPadSlot() {
+int ResolvePad(const DIDEVICEINSTANCEA& info, bool* physical = nullptr) {
+    const int virtualSlot = VirtualPadSlot(info.guidInstance);
+    if (physical) *physical = false;
+    if (virtualSlot >= 0 || !std::memcmp(info.guidInstance.Data4,"XIDIVC",6)) return virtualSlot;
+    // Bluetooth HID interfaces can precede Xidi. Match only gamepads or
+    // joysticks that SDL has actually opened and mapped, never racing wheels.
+    const auto kind = GET_DIDEVICE_TYPE(info.dwDevType);
+    // Windows reports a Bluetooth DualShock 4 as DI8DEVTYPE_1STPERSON
+    // with HID gamepad usage (Generic Desktop / Game Pad).
+    const bool hidGamepad = info.wUsagePage == 1 && info.wUsage == 5;
+    if (kind == DI8DEVTYPE_DRIVING ||
+        (!hidGamepad && kind != DI8DEVTYPE_GAMEPAD && kind != DI8DEVTYPE_JOYSTICK)) return -1;
+    const int slot = unlimited_split_screen::MatchPhysicalPad(info.guidProduct.Data1);
+    if (physical) *physical = slot >= 0;
+    return slot;
+}
+
+int MenuVirtualPadSlot(bool* physical = nullptr) {
     const auto joystick = *reinterpret_cast<const std::uintptr_t*>(imageBase + firstJoystickRva);
     auto* device = joystick ? *reinterpret_cast<IDirectInputDevice8A**>(joystick + 0x218) : nullptr;
     DIDEVICEINSTANCEA details{};
     details.dwSize = sizeof(details);
-    return device && SUCCEEDED(device->GetDeviceInfo(&details)) ? VirtualPadSlot(details.guidInstance) : -1;
+    return device && SUCCEEDED(device->GetDeviceInfo(&details)) ? ResolvePad(details,physical) : -1;
 }
 
 bool UsesUnlimitedMapper() {
@@ -265,8 +282,9 @@ void __fastcall SetControllerDefaults(void* input, void*) {
 
     DIDEVICEINSTANCEA details{};
     details.dwSize = sizeof(details);
-    if (FAILED(device->GetDeviceInfo(&details)) ||
-        std::memcmp(details.guidInstance.Data4, "XIDIVC", 6) != 0) return;
+    bool physical = false;
+    if (FAILED(device->GetDeviceInfo(&details)) || ResolvePad(details,&physical) < 0) return;
+    if (physical && !UsesUnlimitedMapper()) return;
 
     ApplyBindings(reinterpret_cast<ActionEntry*>(imageBase + actionTableRva));
 }
@@ -313,7 +331,99 @@ bool WriteCall(const Branch& branch, std::uintptr_t target) {
     return WriteBranch(call, patch);
 }
 
+// One SDL snapshot per game input poll, shared by both directions and
+// all bindings. Avoid sampling between the left and right channel reads.
+pad_precision::Axes sample{};
+bool useSample = false;
+bool physicalSample = false;
+std::uint32_t sampleButtons = 0;
+
+float PhysicalButton(const Binding& b, std::uint32_t buttons) {
+    constexpr unsigned mapped[] = {0,1,2,3,9,10,4,6,7,8,5,15,20,16,17,18,19};
+    constexpr unsigned pov[] = {11,14,12,13};
+    const auto i = static_cast<unsigned>(b.index);
+    if (b.type == BindingType::Button && i < std::size(mapped))
+        return (buttons & (1u<<mapped[i])) ? 1.f : 0.f;
+    if (b.type == BindingType::Pov && i < std::size(pov))
+        return (buttons & (1u<<pov[i])) ? 1.f : 0.f;
+    return -1.f;
+}
+
+void __cdecl PollPrecise() {
+    reinterpret_cast<void (__cdecl*)()>(imageBase + 0x2284a0)();
+    useSample = false;
+    physicalSample = false;
+    sampleButtons = 0;
+    // A physical DirectInput device can be acquired without ever polling
+    // the Xidi device. Update SDL explicitly, including title and menus.
+    unlimited_split_screen::UpdatePads();
+    if (unlimited_split_screen::RaceActive()) return;
+    const int slot = MenuVirtualPadSlot(&physicalSample);
+    if (slot < 0 || (!physicalSample &&
+        *reinterpret_cast<const unsigned*>(imageBase + 0x525e90) != 6)) return;
+    // Xidi can load later than the renderer. Resolve its mapper on first use.
+    static const bool knownMapper = UsesUnlimitedMapper();
+    if (!knownMapper) return;
+    useSample = true;
+    sample = {};
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+    if (pid != GetCurrentProcessId()) return;
+    pad_precision::Raw raw{};
+    if (unlimited_split_screen::ReadAnalog(static_cast<unsigned>(slot), raw, physicalSample ? &sampleButtons : nullptr))
+        sample = pad_precision::Filter(raw, pad_precision::settings);
+    else if (!GetModuleHandleW(L"SDL3.dll"))
+        useSample = false;
+}
+
+float __fastcall ReadPrecise(void* self, void*, unsigned action, unsigned binding) {
+    if (useSample && action < 76 && (physicalSample || action < MenuLeft || action > MenuKey1) &&
+        binding >= 2 && binding < 4) {
+        const auto* table = reinterpret_cast<const ActionEntry*>(imageBase + actionTableRva);
+        const auto& b = table[action].joystick[binding-2];
+        if (physicalSample && b.device == 0) {
+            const float value = PhysicalButton(b,sampleButtons);
+            if (value >= 0) return value;
+        }
+        if (b.device == 0 && b.index >= 0 && b.index <= 2 &&
+            b.type >= BindingType::AxisLow && b.type <= BindingType::RotationHigh) {
+            return pad_precision::Direction(sample, b.type >= BindingType::RotationLow, b.index,
+                b.type == BindingType::AxisLow || b.type == BindingType::RotationLow);
+        }
+    }
+    using Native = float (__thiscall*)(void*,unsigned,unsigned);
+    return reinterpret_cast<Native>(imageBase + 0x228940)(self,action,binding);
+}
+
 } // namespace Detail
+
+inline bool InstallPrecision(const wchar_t* path) {
+    using namespace Detail;
+    if (path && *path) {
+        auto percent = [path](const wchar_t* key, int fallback, int minValue, int maxValue) {
+            const int n = static_cast<int>(GetPrivateProfileIntW(L"Controller",key,fallback,path));
+            return (n >= minValue && n <= maxValue ? n : fallback) / 100.f;
+        };
+        auto& o = pad_precision::settings;
+        o.leftStick = percent(L"LeftStickDeadzone",8,1,50);
+        o.rightStick = percent(L"RightStickDeadzone",8,1,50);
+        o.leftTrigger = percent(L"LeftTriggerDeadzone",2,0,40);
+        o.rightTrigger = percent(L"RightTriggerDeadzone",2,0,40);
+        o.stickCurve = percent(L"StickCurve",18,0,75);
+        o.triggerCurve = percent(L"TriggerCurve",8,0,75);
+        o.vibration = percent(L"VibrationStrength",85,0,100);
+    }
+    if (!imageBase) return false;
+    constexpr Branch poll{0x234ad5,{0xe8,0xc6,0x39,0xff,0xff}};
+    constexpr Branch read{0x234b00,{0xe8,0x3b,0x3e,0xff,0xff}};
+    for (const auto& b : {poll,read})
+        if (std::memcmp(reinterpret_cast<const void*>(imageBase+b.rva),
+                        b.original.data(),b.original.size()) != 0) return false;
+    if (!WriteCall(poll,reinterpret_cast<std::uintptr_t>(&PollPrecise))) return false;
+    if (WriteCall(read,reinterpret_cast<std::uintptr_t>(&ReadPrecise))) return true;
+    WriteBranch(imageBase+poll.rva,poll.original);
+    return false;
+}
 
 inline void ServiceMenuName() {
     using namespace Detail;

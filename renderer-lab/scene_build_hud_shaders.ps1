@@ -1,6 +1,10 @@
-param([Parameter(Mandatory=$true)][string]$Fxc, [ValidateSet('Hud','Movie','Composite','Shadow','Frame')][string]$Pass = 'Hud')
+param([Parameter(Mandatory=$true)][string]$Fxc, [ValidateSet('Hud','Movie','Composite','Shadow','Frame','MovieTransfer')][string]$Pass = 'Hud')
 $ErrorActionPreference = 'Stop'
-$stem = if ($Pass -eq 'Composite') { 'scene_movie_composite' } else { 'scene_'+$Pass.ToLowerInvariant() }
+$stem = switch ($Pass) {
+    'Composite' { 'scene_movie_composite' }
+    'MovieTransfer' { 'scene_movie_surface' }
+    default { 'scene_'+$Pass.ToLowerInvariant() }
+}
 $shaderPath = Join-Path $PSScriptRoot ($stem+'.hlsl')
 $headerPath = Join-Path $PSScriptRoot ($stem+'_shaders.inc')
 $stageOutput = [IO.Path]::GetTempFileName()

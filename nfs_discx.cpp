@@ -10,11 +10,15 @@
 #include <cwchar>
 #include <cwctype>
 #include <deque>
+#include <fstream>
+#include <list>
+#include <map>
 #include <mutex>
 #include <random>
 #include <thread>
 
 #include "nfs_discx.hpp"
+#include "nfs_settings.hpp"
 
 namespace unlimited_discx {
 namespace {
@@ -38,6 +42,7 @@ bool LoadProc(HMODULE module, Proc& proc, const char* name) {
 struct Decoder {
     HMODULE module = nullptr;
     discx_codec::Open open = nullptr;
+    discx_codec::OpenTagged openTagged = nullptr;
     discx_codec::OpenForMixer openMixer = nullptr;
     discx_codec::Artwork artwork = nullptr;
     discx_codec::Read read = nullptr;
@@ -55,6 +60,7 @@ struct Decoder {
             LoadProc(module, seek, "DiscCX_Seek") && LoadProc(module, close, "DiscCX_Close");
         if (module) {
             LoadProc(module, openMixer, "DiscCX_OpenForMixer");
+            LoadProc(module, openTagged, "DiscCX_OpenTagged");
             LoadProc(module, artwork, "DiscCX_Artwork");
         }
     }
@@ -67,9 +73,7 @@ struct ComPtr {
     T* operator->() const { return value; }
 };
 
-std::shared_ptr<const Cover> ReadCover(const Decoder& decoder, const discx_codec::Stream* stream) {
-    unsigned bytes = 0;
-    const auto* data = decoder.artwork ? decoder.artwork(stream, &bytes) : nullptr;
+AlbumArt DecodeCover(const std::uint8_t* data, unsigned bytes, unsigned limit, bool square) {
     if (!data || !bytes) return {};
     const auto apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(apartment)) return {};
@@ -90,17 +94,36 @@ std::shared_ptr<const Cover> ReadCover(const Decoder& decoder, const discx_codec
         FAILED(image->GetFrame(0, &frame.value)) || FAILED(frame->GetSize(&width, &height)) ||
         !width || !height || width > 8192 || height > 8192 ||
         static_cast<std::uint64_t>(width) * height > 32 * 1024 * 1024) return {};
-    const auto edge = static_cast<INT>(std::min(width, height));
-    const WICRect area{(static_cast<INT>(width) - edge) / 2, (static_cast<INT>(height) - edge) / 2, edge, edge};
-    if (FAILED(factory->CreateBitmapClipper(&crop.value)) || FAILED(crop->Initialize(frame.value, &area)) ||
-        FAILED(factory->CreateBitmapScaler(&scale.value)) ||
-        FAILED(scale->Initialize(crop.value, coverEdge, coverEdge, WICBitmapInterpolationModeFant)) ||
+    IWICBitmapSource* source = frame.value;
+    if (square) {
+        const auto edge = static_cast<INT>(std::min(width, height));
+        const WICRect area{(static_cast<INT>(width) - edge) / 2, (static_cast<INT>(height) - edge) / 2, edge, edge};
+        if (FAILED(factory->CreateBitmapClipper(&crop.value)) || FAILED(crop->Initialize(source, &area))) return {};
+        source = crop.value;
+        width = height = edge;
+    }
+    const unsigned longest = std::max(width, height);
+    const unsigned outputWidth = square ? limit : std::max(1u, width * std::min(limit, longest) / longest);
+    const unsigned outputHeight = square ? limit : std::max(1u, height * std::min(limit, longest) / longest);
+    if (FAILED(factory->CreateBitmapScaler(&scale.value)) ||
+        FAILED(scale->Initialize(source, outputWidth, outputHeight, WICBitmapInterpolationModeFant)) ||
         FAILED(factory->CreateFormatConverter(&converter.value)) ||
         FAILED(converter->Initialize(scale.value, GUID_WICPixelFormat32bppBGRA,
             WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) return {};
+    AlbumArt result{outputWidth, outputHeight, std::vector<std::uint32_t>(outputWidth * outputHeight)};
+    if (FAILED(converter->CopyPixels(nullptr, outputWidth * sizeof(std::uint32_t),
+        static_cast<UINT>(result.pixels.size() * sizeof(std::uint32_t)),
+        reinterpret_cast<BYTE*>(result.pixels.data())))) return {};
+    return result;
+}
+
+std::shared_ptr<const Cover> ReadCover(const Decoder& decoder, const discx_codec::Stream* stream) {
+    unsigned bytes = 0;
+    const auto* data = decoder.artwork ? decoder.artwork(stream, &bytes) : nullptr;
+    auto picture = DecodeCover(data, bytes, coverEdge, true);
+    if (picture.pixels.empty()) return {};
     auto result = std::make_shared<Cover>();
-    if (FAILED(converter->CopyPixels(nullptr, coverEdge * 4, sizeof(Cover),
-                                     reinterpret_cast<BYTE*>(result->data())))) return {};
+    std::copy(picture.pixels.begin(), picture.pixels.end(), result->begin());
     constexpr float center = coverEdge * .5f;
     for (unsigned y = 0; y < coverEdge; ++y) for (unsigned x = 0; x < coverEdge; ++x) {
         const float dx = x + .5f - center, dy = y + .5f - center;
@@ -111,13 +134,141 @@ std::shared_ptr<const Cover> ReadCover(const Decoder& decoder, const discx_codec
     return result;
 }
 
-enum class Action { Play, Shuffle, Repeat, Previous, Next, Pause, Stop, Seek };
+// Browsing artwork never blocks input or competes for the audio worker's queue.
+class ArtworkBrowser {
+public:
+    std::shared_ptr<const AlbumArt> Get(const std::shared_ptr<const ArtworkSources>& sources) {
+        if (!sources || sources->empty()) return {};
+        std::lock_guard<std::mutex> guard(lock);
+        auto entry = Find(sources);
+        if (entry != entries.end()) {
+            entries.splice(entries.begin(), entries, entry);
+            return entry->art;
+        }
+        if (!running) {
+            try {
+                std::thread([this] { Run(); }).detach();
+                running = true;
+            } catch (...) { return {}; }
+        }
+        if (entries.size() == 16) entries.pop_back();
+        entries.push_front({sources, {}, false});
+        wake.notify_one();
+        return {};
+    }
+
+private:
+    struct Entry {
+        std::shared_ptr<const ArtworkSources> sources;
+        std::shared_ptr<const AlbumArt> art;
+        bool started;
+    };
+
+    std::list<Entry>::iterator Find(const std::shared_ptr<const ArtworkSources>& sources) {
+        return std::find_if(entries.begin(), entries.end(), [&](const auto& item) { return item.sources == sources; });
+    }
+
+    void Run() {
+        const Decoder decoder(GameFolder());
+        for (;;) {
+            std::shared_ptr<const ArtworkSources> sources;
+            {
+                std::unique_lock<std::mutex> guard(lock);
+                auto next = entries.end();
+                wake.wait(guard, [&] {
+                    next = std::find_if(entries.begin(), entries.end(), [](const auto& item) { return !item.started; });
+                    return next != entries.end();
+                });
+                next->started = true;
+                sources = next->sources;
+            }
+
+            std::shared_ptr<const AlbumArt> artwork;
+            if (decoder.ready && decoder.artwork) {
+                try {
+                    for (const auto& path : *sources) {
+                        discx_codec::Metadata tags{};
+                        using StreamPtr = std::unique_ptr<discx_codec::Stream, discx_codec::Close>;
+                        StreamPtr stream(decoder.open(path.c_str(), &tags, true), decoder.close);
+                        if (!stream) continue;
+                        unsigned bytes = 0;
+                        const auto* data = decoder.artwork(stream.get(), &bytes);
+                        auto picture = DecodeCover(data, bytes, 512, false);
+                        if (picture.pixels.empty()) continue;
+                        artwork = std::make_shared<AlbumArt>(std::move(picture));
+                        break;
+                    }
+                } catch (...) {}
+            }
+            std::lock_guard<std::mutex> guard(lock);
+            const auto entry = Find(sources);
+            if (entry != entries.end()) {
+                entry->started = true;
+                entry->art = std::move(artwork);
+            }
+        }
+    }
+
+    std::mutex lock;
+    std::condition_variable wake;
+    std::list<Entry> entries;
+    bool running = false;
+};
+
+enum class Action { Play, Shuffle, Repeat, Previous, Next, Pause, Stop, Seek, Context, RefreshList };
 enum class MusicSource { Trax, DiscxDisabled, DiscxEnabled };
 std::atomic<MusicSource> musicSource{MusicSource::Trax};
 std::atomic<unsigned> gameMix{0};
 std::atomic<float> previewGain{-1.f};
 std::atomic<unsigned> mixerRate{0};
 std::atomic<bool> outputActive{false};
+std::atomic<std::uint32_t> outputActivation{0};
+std::atomic<Context> musicContext{Context::Menu};
+
+bool InContext(const Track& track, Context context) {
+    const auto placement = static_cast<unsigned>(track.placement);
+    return track.available && (context == Context::Preview || (placement & (context == Context::Menu ? 1u : 2u)));
+}
+
+bool ValidTrackKey(const fs::path& path) {
+    return !path.empty() && !path.has_root_path() && std::none_of(path.begin(), path.end(),
+        [](const auto& part) { return part.empty() || part == L"." || part == L".." || part.native().find(L':') != std::wstring::npos; });
+}
+
+struct PathOrder {
+    bool operator()(const fs::path& left, const fs::path& right) const {
+        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    }
+};
+
+constexpr std::uint32_t playlistVersion = 0x31584c50; // PLX1
+constexpr unsigned maxPlaylists = 128, maxEntries = 20000, maxPath = 4096;
+
+fs::path PlaylistFile() {
+    wchar_t path[MAX_PATH]{};
+    return unlimited_settings::UserFile(path, L"DiscxLists") ? fs::path(path).replace_extension(L".dat") : fs::path{};
+}
+
+bool ReadNumber(std::istream& file, std::uint32_t& number) {
+    return static_cast<bool>(file.read(reinterpret_cast<char*>(&number), sizeof(number)));
+}
+
+void WriteNumber(std::ostream& file, std::uint32_t number) {
+    file.write(reinterpret_cast<const char*>(&number), sizeof(number));
+}
+
+bool ReadString(std::istream& file, std::wstring& value, unsigned limit) {
+    std::uint32_t length{};
+    if (!ReadNumber(file, length) || !length || length > limit) return false;
+    value.resize(length);
+    return file.read(reinterpret_cast<char*>(value.data()), length * sizeof(wchar_t)) &&
+           value.find(L'\0') == std::wstring::npos;
+}
+
+void WriteString(std::ostream& file, const std::wstring& value) {
+    WriteNumber(file, static_cast<std::uint32_t>(value.size()));
+    file.write(reinterpret_cast<const char*>(value.data()), value.size() * sizeof(wchar_t));
+}
 
 struct Request {
     Action action;
@@ -296,8 +447,11 @@ private:
                 if ((attributes & FILE_ATTRIBUTE_DIRECTORY) || !SupportedFile(entry.path())) continue;
                 Track track;
                 track.path = entry.path();
-                auto* probe = decoder.open(track.path.c_str(), &track.metadata, true);
+                auto* probe = decoder.openTagged ? decoder.openTagged(track.path.c_str(), &track.metadata, &track.number) :
+                    decoder.open(track.path.c_str(), &track.metadata, true);
                 if (!probe) { ++errors; continue; }
+                unsigned coverBytes = 0;
+                track.hasArtwork = decoder.artwork && decoder.artwork(probe, &coverBytes) && coverBytes;
                 decoder.close(probe);
                 if (!track.metadata.title[0]) {
                     const auto name = track.path.stem().wstring();
@@ -337,6 +491,7 @@ private:
         bool paused = false, exhausted = false, finished = false, failed = false, shuffle = false;
         Repeat repeat = Repeat::All;
         unsigned rate = 0;
+        auto context = musicContext.load(std::memory_order_acquire);
         std::mt19937 random(GetTickCount() ^ GetCurrentProcessId());
         std::array<float, 8192> buffer{};
 
@@ -349,6 +504,10 @@ private:
             paused = exhausted = finished = failed = false;
             Playback stopped;
             stopped.failed = error;
+            if (error) {
+                auto selected = MusicSource::DiscxEnabled;
+                musicSource.compare_exchange_strong(selected, MusicSource::Trax);
+            }
             SetStatus(std::move(stopped));
         };
 
@@ -403,6 +562,9 @@ private:
 
         auto rebuild = [&](size_t selected) {
             queue = authored;
+            queue.erase(std::remove_if(queue.begin(), queue.end(), [&](size_t index) {
+                return !library || index >= library->size() || !InContext((*library)[index], context);
+            }), queue.end());
             if (shuffle) std::shuffle(queue.begin(), queue.end(), random);
             const auto found = std::find(queue.begin(), queue.end(), selected);
             current = found == queue.end() ? 0 : static_cast<size_t>(found - queue.begin());
@@ -428,6 +590,28 @@ private:
             } else {
                 close(true);
             }
+        };
+        auto refresh = [&](std::shared_ptr<const Tracks> replacement) {
+            auto active = timeline.empty() ? size_t(-1) : timeline.front().index;
+            const auto resume = timeline.empty() ? -1. :
+                timeline.front().status.position +
+                    double(readFrame.load(std::memory_order_acquire) - timeline.front().start) / rate;
+            if (replacement) {
+                const auto path = timeline.empty() ? fs::path{} : timeline.front().status.path;
+                library = std::move(replacement);
+                authored.clear();
+                active = size_t(-1);
+                for (size_t index = 0; index < library->size(); ++index) {
+                    const auto& track = (*library)[index];
+                    authored.push_back(index);
+                    if (!path.empty() && CompareStringOrdinal(path.c_str(), -1, track.path.c_str(), -1, TRUE) == CSTR_EQUAL)
+                        active = index;
+                }
+            }
+            rebuild(active);
+            if (queue.empty()) close(false);
+            else if (queue[current] != active) open(false);
+            else if (!start(false, resume)) close(true);
         };
         auto next = [&](bool automatic) {
             if (queue.empty()) return;
@@ -463,7 +647,8 @@ private:
                     authored = std::move(request.order);
                     if (authored.empty()) { close(false); break; }
                     rebuild(static_cast<size_t>(request.value));
-                    open(false);
+                    if (queue.empty()) close(false);
+                    else open(false);
                     break;
                 case Action::Shuffle:
                     if (const auto wanted = request.value != 0; shuffle != wanted) {
@@ -484,7 +669,22 @@ private:
                 case Action::Pause:
                     if (stream) musicPaused.store(paused = !paused, std::memory_order_release);
                     break;
-                case Action::Stop: close(false); break;
+                case Action::Stop:
+                    close(false);
+                    authored.clear();
+                    queue.clear();
+                    library.reset();
+                    break;
+                case Action::Context: {
+                    const auto nextContext = static_cast<Context>(static_cast<int>(request.value));
+                    if (nextContext == context) break;
+                    context = nextContext;
+                    if (!authored.empty()) refresh({});
+                    break;
+                }
+                case Action::RefreshList:
+                    if (Selected()) refresh(std::move(request.library));
+                    break;
                 case Action::Seek:
                     if (!timeline.empty() && std::isfinite(request.value) && request.value >= 0) {
                         const auto saved = current;
@@ -545,6 +745,119 @@ void Send(Action action, double value = 0) {
 
 }
 
+Playlists ReadPlaylists() {
+    const auto path = PlaylistFile();
+    if (path.empty()) return {};
+    std::error_code error;
+    const auto bytes = fs::file_size(path, error);
+    if (error || bytes > 12 * 1024 * 1024) return {};
+    std::ifstream file(path, std::ios::binary);
+    std::uint32_t version{}, selected{}, count{};
+    if (!ReadNumber(file, version) || version != playlistVersion ||
+        !ReadNumber(file, selected) || !ReadNumber(file, count) || count > maxPlaylists || selected > count)
+        return {};
+    Playlists result;
+    result.startup = static_cast<int>(selected) - 1;
+    unsigned total = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        Playlist list;
+        std::uint32_t entries{};
+        if (!ReadString(file, list.name, 64) || !ReadNumber(file, entries) || entries > maxEntries - total) return {};
+        total += entries;
+        for (unsigned j = 0; j < entries; ++j) {
+            std::uint32_t location{};
+            std::wstring key;
+            if (!ReadNumber(file, location) || location > 3 || !ReadString(file, key, maxPath) || !ValidTrackKey(key))
+                return {};
+            list.entries.push_back({std::move(key), static_cast<Placement>(location)});
+        }
+        result.lists.push_back(std::move(list));
+    }
+    return result;
+}
+
+bool WritePlaylists(const Playlists& lists) {
+    const auto path = PlaylistFile();
+    if (path.empty() || lists.lists.size() > maxPlaylists ||
+        lists.startup < -1 || lists.startup >= static_cast<int>(lists.lists.size())) return false;
+    unsigned count = 0;
+    for (const auto& list : lists.lists) {
+        if (list.name.empty() || list.name.size() > 64 || list.entries.size() > maxEntries - count) return false;
+        count += list.entries.size();
+        for (const auto& row : list.entries)
+            if (!ValidTrackKey(row.relativePath) || row.relativePath.native().size() > maxPath ||
+                static_cast<unsigned>(row.placement) > 3) return false;
+    }
+    const auto temporary = path.wstring() + L".pending";
+    std::ofstream file(temporary.c_str(), std::ios::binary | std::ios::trunc);
+    if (!file) return false;
+    WriteNumber(file, playlistVersion);
+    WriteNumber(file, lists.startup + 1);
+    WriteNumber(file, static_cast<std::uint32_t>(lists.lists.size()));
+    for (const auto& list : lists.lists) {
+        WriteString(file, list.name);
+        WriteNumber(file, static_cast<std::uint32_t>(list.entries.size()));
+        for (const auto& row : list.entries) {
+            WriteNumber(file, static_cast<unsigned>(row.placement));
+            WriteString(file, row.relativePath.native());
+        }
+    }
+    const auto length = file.tellp();
+    file.close();
+    const bool saved = file && length >= 0 && length <= 12 * 1024 * 1024 &&
+        MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!saved) DeleteFileW(temporary.c_str());
+    return saved;
+}
+
+fs::path TrackKey(const Track& track) {
+    return track.path.lexically_relative(GameFolder() / L"UnlimitedMusic");
+}
+
+std::shared_ptr<const Tracks> ResolvePlaylist(const Playlist& list, const Tracks& library) {
+    auto tracks = std::make_shared<Tracks>();
+    tracks->reserve(list.entries.size());
+    const auto root = GameFolder() / L"UnlimitedMusic";
+    std::map<fs::path, const Track*, PathOrder> keys;
+    for (const auto& track : library) keys.emplace(track.path.lexically_relative(root), &track);
+    for (const auto& row : list.entries) {
+        const auto found = keys.find(row.relativePath);
+        if (found != keys.end()) tracks->push_back(*found->second);
+        else {
+            Track missing;
+            missing.path = root / row.relativePath;
+            const auto name = missing.path.stem().wstring();
+            std::wcsncpy(missing.metadata.title, name.c_str(), std::size(missing.metadata.title) - 1);
+            missing.available = false;
+            tracks->push_back(std::move(missing));
+        }
+        tracks->back().placement = row.placement;
+    }
+    return tracks;
+}
+
+bool UsesDiscxAtStartup() {
+    wchar_t path[MAX_PATH]{};
+    return unlimited_settings::UserFile(path, L"Audio") &&
+           GetPrivateProfileIntW(L"Audio", L"StartupDiscx", 0, path) == 1;
+}
+
+bool SetDiscxAtStartup(bool selected) {
+    wchar_t path[MAX_PATH]{};
+    return unlimited_settings::UserFile(path, L"Audio") &&
+           WritePrivateProfileStringW(L"Audio", L"StartupDiscx", selected ? L"1" : L"0", path);
+}
+
+void SetContext(Context context) {
+    if (musicContext.exchange(context, std::memory_order_acq_rel) != context)
+        Send(Action::Context, static_cast<int>(context));
+}
+
+std::shared_ptr<const AlbumArt> BrowseArtwork(const std::shared_ptr<const ArtworkSources>& sources) {
+    static auto* browser = new ArtworkBrowser;
+    return browser->Get(sources);
+}
+
 void StartScan() { GetPlayer().Scan(); }
 Catalog Library() {
     if (auto* player = service.load(std::memory_order_acquire)) return player->GetCatalog();
@@ -591,17 +904,28 @@ void SetPreviewGain(float gain) {
     previewGain.store(gain, std::memory_order_relaxed);
 }
 void SetNativeMixer(unsigned rate) { mixerRate.store(rate, std::memory_order_release); }
-void SetOutputActive(bool active) { outputActive.store(active, std::memory_order_release); }
+void SetOutputActive(bool active) {
+    if (outputActive.exchange(active, std::memory_order_acq_rel) != active && active)
+        outputActivation.fetch_add(1, std::memory_order_release);
+}
+bool OutputActive() { return outputActive.load(std::memory_order_acquire); }
+std::uint32_t OutputActivation() { return outputActivation.load(std::memory_order_acquire); }
 void MixNative(std::int16_t* interleaved, std::size_t frames, unsigned channels, unsigned rate) {
     if (channels < 2 || !frames) return;
     if (auto* player = service.load(std::memory_order_acquire);
         player && player->musicActive.load(std::memory_order_acquire))
         player->Mix(interleaved, frames, channels, rate);
 }
-void Play(std::shared_ptr<const Tracks> library, std::vector<size_t> order, size_t index) {
-    if (!library || index >= library->size() || order.empty() || !mixerRate.load(std::memory_order_acquire)) return;
+bool Play(std::shared_ptr<const Tracks> library, std::vector<size_t> order, size_t index) {
+    if (!library || index >= library->size() || order.empty() || !mixerRate.load(std::memory_order_acquire) ||
+        !(*library)[index].available) return false;
     musicSource.store(MusicSource::DiscxEnabled, std::memory_order_release);
     GetPlayer().Send({Action::Play, double(index), std::move(library), std::move(order)});
+    return true;
+}
+void RefreshPlayingList(std::shared_ptr<const Tracks> library) {
+    if (auto* player = service.load(std::memory_order_acquire); player && library)
+        player->Send({Action::RefreshList, 0, std::move(library), {}});
 }
 void SetShuffle(bool enabled) { Send(Action::Shuffle, enabled); }
 void SetRepeat(Repeat mode) { Send(Action::Repeat, static_cast<int>(mode)); }

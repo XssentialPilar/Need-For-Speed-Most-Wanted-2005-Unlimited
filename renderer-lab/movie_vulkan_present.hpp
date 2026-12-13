@@ -93,7 +93,10 @@ public:
         if (surface) destroySurface(instance.instance, std::exchange(surface, VK_NULL_HANDLE), nullptr);
     }
 
-private:
+protected:
+    // A scene renderer can share Win32 surface, queue and per-image sync without the movie pass.
+    VulkanMoviePresenter(HWND hwnd,VulkanInstance& vk,VkPhysicalDevice gpu)
+        : window(hwnd), instance(vk), physical(gpu) {}
     struct SwapImage {
         VkImage image = VK_NULL_HANDLE;
         VkSemaphore finished = VK_NULL_HANDLE;
@@ -108,7 +111,7 @@ private:
         return reinterpret_cast<T>(function);
     }
 
-    void Initialize() {
+    void Initialize(const void* features=nullptr) {
         const auto createSurface = instance.Proc<PFN_vkCreateWin32SurfaceKHR>("vkCreateWin32SurfaceKHR");
         destroySurface = instance.Proc<PFN_vkDestroySurfaceKHR>("vkDestroySurfaceKHR");
         const auto capsProc = instance.Proc<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>("vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
@@ -118,7 +121,7 @@ private:
         VkRequire(createSurface(instance.instance, &surfaceDesc, nullptr, &surface), "Create Vulkan Win32 surface");
         surfaceCaps = capsProc;
         device = std::make_unique<VulkanDevice>();
-        device->Create(instance, physical, surface);
+        device->Create(instance, physical, surface, {}, features);
         createSwapChain = DeviceProc<PFN_vkCreateSwapchainKHR>("vkCreateSwapchainKHR");
         destroySwapChain = DeviceProc<PFN_vkDestroySwapchainKHR>("vkDestroySwapchainKHR");
         getImages = DeviceProc<PFN_vkGetSwapchainImagesKHR>("vkGetSwapchainImagesKHR");

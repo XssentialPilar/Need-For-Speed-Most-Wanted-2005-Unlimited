@@ -1,5 +1,7 @@
 #pragma once
 
+#include "nfs_race_hud_layout.hpp"
+
 namespace {
 
 namespace unlimited_language { void ServiceApply(); }
@@ -129,18 +131,6 @@ void SetHudGroupOffset(HudGroupPosition& anchor, void* object, HudPoint offset) 
     }
 }
 
-// Use the actual viewport in FEng's centered coordinates. One margin
-// measured on the short axis keeps equal pixel padding on both edges.
-constexpr HudPoint HudCornerOffset(const HudBounds& bounds, float scaleX, float scaleY, bool right, bool bottom = true) {
-    const float halfWidth = 320.0f / scaleX;
-    const float halfHeight = 240.0f / scaleY;
-    const float margin = 0.09f * std::min(halfWidth, halfHeight);
-    return {
-        right ? halfWidth - margin - bounds.right : -halfWidth + margin - bounds.left,
-        bottom ? halfHeight - margin - bounds.bottom : -halfHeight + margin - bounds.top
-    };
-}
-
 template<std::size_t N>
 class HudCorner {
 public:
@@ -153,12 +143,19 @@ public:
         }
     }
 
-    void Align(HudPoint origin, bool right, bool bottom = true) {
+    void Align(HudPoint origin, bool right) {
         HudBounds bounds{};
         unsigned remaining = 512;
         for (auto* object : objects) MeasureHudBounds(object, origin, 0, remaining, bounds);
         if (!bounds.Valid()) return;
-        const auto offset = HudCornerOffset(bounds, activeLayout.hudX, activeLayout.hudY, right, bottom);
+        const float halfWidth = 320.0f / activeLayout.hudX;
+        const float halfHeight = 240.0f / activeLayout.hudY;
+        const float side = race_hud_layout::SideInset(2.f * halfWidth, 2.f * halfHeight);
+        const float bottom = race_hud_layout::BottomInset(2.f * halfHeight, right);
+        const HudPoint offset{
+            right ? halfWidth - side - bounds.right : -halfWidth + side - bounds.left,
+            halfHeight - bottom - bounds.bottom
+        };
         for (std::size_t i = 0; i < N; ++i) SetHudGroupOffset(positions[i], objects[i], offset);
     }
 
@@ -228,39 +225,59 @@ constexpr std::uint32_t raceTableWidgets[] = {
     0xde89e070, 0x2269d232, 0x9afce2b8
 };
 
+float RearviewHudOffset() {
+    return FitTopEdge(activeLayout.hudY) + race_hud_layout::mirrorTop * 480.f / activeLayout.hudY -
+           race_hud_layout::authoredMirrorTop;
+}
+
+float RadarHudOffset() {
+    constexpr float authoredRadarTop = 28.f;
+    return RearviewHudOffset() + (GameValue<std::uint8_t>(0x519738) ? 0.f :
+                                  race_hud_layout::authoredMirrorTop - authoredRadarTop);
+}
+
 void LayoutUpperRaceHud(const char* package) {
     static std::array<std::array<HudGroupPosition, std::size(raceTableWidgets)>, 2> tables;
     static HudGroupPosition mirror, radar, radarBacking;
-    const HudPoint offset{0, FitTopEdge(activeLayout.hudY)};
+    const float width = 640.f / activeLayout.hudX;
+    const float height = 480.f / activeLayout.hudY;
+    const float padding = race_hud_layout::SideInset(width, height);
+    const float tableY = FitTopEdge(activeLayout.hudY) + race_hud_layout::standingsTop * height -
+                         race_hud_layout::authoredStandingsTop;
     for (unsigned i = 0; i < tables.size(); ++i) {
         const auto hash = i == 0 ? 0x5d0101f1u : 0x2fe4ff9cu;
         auto* right = FindHudObject(package, hash);
         auto* content = FindHudChild(right, 0x5c7a5c8a);
         // The table's layout is authored under the right HUD's 640x480
         // parent. Account for movement already applied to that parent.
-        constexpr float authoredRight = 209.65f;
+        constexpr float authoredRight = 209.65f, authoredEdgeGap = 23.5f;
         const auto origin = AddHudPoints(ReadHudPosition(right), ReadHudPosition(content));
-        const HudPoint tableOffset{authoredRight + 320.0f / activeLayout.hudX - 320.0f - origin.x, offset.y};
+        const HudPoint tableOffset{
+            authoredRight + width * 0.5f - 320.f + authoredEdgeGap - padding - origin.x, tableY
+        };
         // Translate the whole table, even when the next animation will show it.
         for (unsigned j = 0; j < std::size(raceTableWidgets); ++j)
             SetHudGroupOffset(tables[i][j], FindHudChild(content, raceTableWidgets[j]), tableOffset);
     }
     // Both halves of the native mirror bezel share this group. Its offset must
     // agree with the glass quad submitted by DrawResponsiveMirror.
-    SetHudGroupOffset(mirror, FindHudObject(package, 0x7fac287b), offset);
+    SetHudGroupOffset(mirror, FindHudObject(package, 0x7fac287b), {0.f, RearviewHudOffset()});
     auto* radarRoot = FindHudObject(package, 0xab9c1d4d);
     // The shared root also contains the countdown and other race messages.
-    SetHudGroupOffset(radar, FindHudChild(radarRoot, 0x062743f5), offset);
-    SetHudGroupOffset(radarBacking, FindHudChild(radarRoot, 0x839e7d77), offset);
+    const HudPoint radarOffset{0.f, RadarHudOffset()};
+    SetHudGroupOffset(radar, FindHudChild(radarRoot, 0x062743f5), radarOffset);
+    SetHudGroupOffset(radarBacking, FindHudChild(radarRoot, 0x839e7d77), radarOffset);
 }
 
 char raceHudPackage[64]{};
+void LayoutSongNotice();
 
 void __fastcall RenderResponsiveRaceTables(void* frontendLayer, void*) {
     // FEng can replace the authored positions after the HUD update hook.
     // Place the actual groups together immediately before FEng submits them.
     if (GameValue<std::uint32_t>(gameFlowStateRva) != 6) raceHudPackage[0] = 0;
     else if (raceHudPackage[0] && !unlimited_split_screen::RaceActive()) LayoutUpperRaceHud(raceHudPackage);
+    if (responsiveSongNoticeEnabled) LayoutSongNotice();
     GameFunction<void (__thiscall*)(void*)>(0x1be800)(frontendLayer);
 }
 
@@ -382,55 +399,69 @@ bool InstallResponsiveRaceHud() {
     return true;
 }
 
-void LayoutSongNotice() {
-    static HudGroupPosition anchor;
-    auto* notice = FindHudObject("EA_Trax.fng", 0xa1341735);
-    const auto baseline = HudPositionWithoutOffset(anchor, notice);
-    if (!notice || HudField<unsigned>(notice,0x18) != 5) return;
-    auto* transform = HudField<void*>(notice,0x2c);
-    if (!transform) return;
-    HudBounds bounds{};
-    unsigned remaining = 64;
-    MeasureHudBounds(notice, {}, 0, remaining, bounds);
-    if (!bounds.Valid()) return;
-
-    const float availableWidth = 640.0f / activeLayout.hudX;
-    const float availableHeight = 480.0f / activeLayout.hudY;
-    const bool split = unlimited_split_screen::RaceActive();
-    // Leave room for the standings of the upper-left player on narrow displays.
-    const float widthShare = split ? .30f : .40f;
-    const float scale = std::min({.70f, widthShare * availableWidth / (bounds.right - bounds.left),
-                                 .15f * availableHeight / (bounds.bottom - bounds.top)});
-    const auto origin = ReadHudPosition(notice);
-    bounds.left = baseline.x + (bounds.left - origin.x) * scale;
-    bounds.right = baseline.x + (bounds.right - origin.x) * scale;
-    bounds.top = baseline.y + (bounds.top - origin.y) * scale;
-    bounds.bottom = baseline.y + (bounds.bottom - origin.y) * scale;
-    auto& xScale = HudField<float>(transform,0x38);
-    auto& yScale = HudField<float>(transform,0x3c);
-    if (xScale != scale || yScale != scale) {
-        xScale = yScale = scale;
-        MarkHudTransformDirty(notice);
-    }
-    auto offset = HudCornerOffset(bounds, activeLayout.hudX, activeLayout.hudY, false, false);
-    // Single-player races can draw the police radar at a fixed canvas position.
-    // Reserve its space when the song banner would otherwise overlap it.
-    constexpr HudBounds meter{-96.0f, -216.0f, 96.0f, -186.0f};
-    if (GameValue<std::uint32_t>(gameFlowStateRva) == 6 && !split &&
-        bounds.right + offset.x > meter.left && bounds.left + offset.x < meter.right &&
-        bounds.bottom + offset.y > meter.top && bounds.top + offset.y < meter.bottom) {
-        const float gap = 0.02f * std::min(320.0f / activeLayout.hudX, 240.0f / activeLayout.hudY);
-        offset.y = meter.bottom + gap - bounds.top;
-    }
-    SetHudGroupOffset(anchor, notice, offset);
-}
-
 constexpr char songNoticePackage[] = "EA_Trax.fng";
+constexpr std::uint32_t songNoticeRoot = 0xa1341735;
 constexpr std::uint32_t songOriginalBadge = 0x000004e5; // EA in the game's texture table.
 constexpr std::uint32_t songOriginalTab = 0x575221d4;
 constexpr std::uintptr_t showChyronRva = 0x195ed0;
 using ShowChyron = void (__cdecl*)(const char*, const char*, const char*);
 std::uint64_t discNoticeShown = 0, discNoticeRequested = 0;
+
+bool FindSongMedallion(void* group, HudPoint origin, std::uint32_t hash, unsigned& remaining, HudPoint& corner) {
+    auto* child = HudField<void*>(group, 0x64);
+    for (unsigned i = 0, count = HudField<unsigned>(group, 0x60); child && i < count && remaining; ++i) {
+        --remaining;
+        const auto type = HudField<unsigned>(child, 0x18);
+        if (type == 5 && FindSongMedallion(child, AddHudPoints(origin, ReadHudPosition(child)), hash, remaining, corner))
+            return true;
+        if (type == 1 && HudField<std::uint32_t>(child, 0x10) == hash && HudField<void*>(child, 0x2c)) {
+            using Corner = void (__cdecl*)(void*, float*, float*);
+            HudPoint first{}, last{};
+            GameFunction<Corner>(0x114fd0)(child, &first.x, &first.y);
+            GameFunction<Corner>(0x115140)(child, &last.x, &last.y);
+            if (std::isfinite(first.x) && std::isfinite(first.y) && std::isfinite(last.x) &&
+                std::isfinite(last.y) && first.x != last.x && first.y != last.y) {
+                corner = AddHudPoints(origin, {std::min(first.x, last.x), std::min(first.y, last.y)});
+                return true;
+            }
+        }
+        child = HudField<void*>(child, 4);
+    }
+    return false;
+}
+
+void LayoutSongNotice() {
+    auto* notice = FindHudObject(songNoticePackage, songNoticeRoot);
+    if (!notice || HudField<unsigned>(notice, 0x18) != 5 || (HudField<unsigned>(notice, 0x1c) & 1u)) return;
+    auto* transform = HudField<void*>(notice, 0x2c);
+    if (!transform) return;
+    HudPoint badge{};
+    unsigned remaining = 64;
+    if (!FindSongMedallion(notice, {}, unlimited_split_screen::discxCoverBase, remaining, badge)) {
+        remaining = 64;
+        if (!FindSongMedallion(notice, {}, songOriginalBadge, remaining, badge)) return;
+    }
+
+    const float width = 640.f / activeLayout.hudX;
+    const float height = 480.f / activeLayout.hudY;
+    const float safeInset = 0.045f * std::min(width, height);
+    // Reserve space for the widest native plate. Text lengths and other HUD panels never affect the anchor.
+    const float scale = std::min({0.70f, 0.40f * width / 384.f, 0.15f * height / 64.f});
+    const HudPoint position{
+        -width * 0.5f + safeInset - badge.x * scale,
+        -height * 0.5f + safeInset - badge.y * scale
+    };
+    auto& x = HudField<float>(transform, 0x1c);
+    auto& y = HudField<float>(transform, 0x20);
+    auto& scaleX = HudField<float>(transform, 0x38);
+    auto& scaleY = HudField<float>(transform, 0x3c);
+    if (x != position.x || y != position.y || scaleX != scale || scaleY != scale) {
+        x = position.x;
+        y = position.y;
+        scaleX = scaleY = scale;
+        MarkHudTransformDirty(notice);
+    }
+}
 
 void SetDiscNoticeBranding(bool custom, std::shared_ptr<const unlimited_discx::Cover> cover = {}) {
     const bool hasCover = custom && cover != nullptr;
@@ -505,7 +536,7 @@ void ServiceDiscSongNotice(void* frontend) {
     if (!sequence) {
         if (discNoticeShown || discNoticeRequested) {
             SetDiscNoticeBranding(false);
-            if (frontend && FindHudObject(songNoticePackage, 0xa1341735))
+            if (frontend && FindHudObject(songNoticePackage, songNoticeRoot))
                 GameFunction<void (__thiscall*)(void*, const char*)>(0x1169b0)(frontend, songNoticePackage);
             discNoticeShown = discNoticeRequested = 0;
         }

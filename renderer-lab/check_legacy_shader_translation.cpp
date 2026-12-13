@@ -1,6 +1,7 @@
 #include "movie_d3d.hpp"
 #include "legacy_shader_program.hpp"
 #include "legacy_shader_dxc.hpp"
+#include "material_pack12.hpp"
 #ifdef UNLIMITED_NATIVE_PIPELINE_TEST
 #include "legacy_pipeline_check.hpp"
 #endif
@@ -25,6 +26,7 @@ struct Use {
     std::string technique;
     std::string pass;
     unsigned index;
+    unsigned techniqueIndex{};
 };
 
 struct Inventory {
@@ -36,6 +38,10 @@ struct Inventory {
     std::vector<Fixed> fixed;
     struct FixedVariant { Use use; std::string vertex, pixel; };
     std::vector<FixedVariant> fixedVariants;
+    std::map<std::pair<std::wstring,unsigned>,std::vector<native_scene::EffectParameter>> parameters;
+    struct Quality { UINT shader, shadow, passes; };
+    std::map<std::pair<std::wstring,unsigned>,Quality> quality;
+    std::map<std::wstring,std::vector<native_scene::StoredPass::NamedValue>> globals;
     unsigned effects = 0, passes = 0, nativeStages = 0, rejectedEffects = 0;
 };
 
@@ -73,14 +79,44 @@ BOOL CALLBACK CollectEffect(HMODULE image, LPCWSTR type, LPWSTR name, LONG_PTR c
         return TRUE;
     }
     ++inventory.effects;
+    auto& globals=inventory.globals[label];
+    for (UINT i=0;i<description.Parameters;++i) {
+        const auto handle=effect->GetParameter(nullptr,i);
+        D3DXPARAMETER_DESC desc{};
+        Require(effect->GetParameterDesc(handle,&desc),"Reflect engine global");
+        if (!desc.Name) throw std::runtime_error("Unnamed top-level effect parameter");
+        auto& value=globals.emplace_back();
+        value.name=desc.Name;
+        if (desc.Type==D3DXPT_FLOAT || desc.Type==D3DXPT_INT || desc.Type==D3DXPT_BOOL) {
+            value.initial.resize(desc.Bytes);
+            if (desc.Bytes) Require(effect->GetValue(handle,value.initial.data(),desc.Bytes),"Read initial material constants");
+        }
+    }
     for (unsigned i = 0; i < description.Techniques; ++i) {
         const auto technique = effect->GetTechnique(i);
         D3DXTECHNIQUE_DESC techniqueInfo{};
         Require(effect->GetTechniqueDesc(technique, &techniqueInfo), "GetTechniqueDesc");
+        auto readLevel = [&](const char* name) {
+            int level = 0;
+            if (const auto annotation = effect->GetAnnotationByName(technique,name)) {
+                Require(effect->GetInt(annotation,&level),"Read technique quality annotation");
+                if (level < 0) throw std::runtime_error("Invalid technique quality annotation");
+            }
+            return static_cast<UINT>(level);
+        };
+        inventory.quality[{label,i}] = {readLevel("shader"),readLevel("shadowLevel"),techniqueInfo.Passes};
+        auto& parameters = inventory.parameters[{label,i}];
+        for (UINT slot = 0; slot < description.Parameters; ++slot) {
+            const auto handle = effect->GetParameter(nullptr,slot);
+            if (!effect->IsParameterUsed(handle,technique)) continue;
+            D3DXPARAMETER_DESC parameter{};
+            Require(effect->GetParameterDesc(handle,&parameter), "Read material parameter semantic");
+            if (parameter.Name && parameter.Semantic) parameters.push_back({parameter.Name,parameter.Semantic});
+        }
         for (unsigned j = 0; j < techniqueInfo.Passes; ++j) {
             D3DXPASS_DESC pass{};
             Require(effect->GetPassDesc(effect->GetPass(technique, j), &pass), "GetPassDesc");
-            const Use use{label, techniqueInfo.Name ? techniqueInfo.Name : "", pass.Name ? pass.Name : "", j};
+            const Use use{label, techniqueInfo.Name ? techniqueInfo.Name : "", pass.Name ? pass.Name : "", j, i};
             const auto* vertex = AddShader(inventory, pass.pVertexShaderFunction, use);
             const auto* pixel = AddShader(inventory, pass.pPixelShaderFunction, use);
             if (vertex && pixel) inventory.explicitPairs.push_back({use, vertex, pixel});
@@ -483,11 +519,60 @@ struct HiddenWindow {
     ~HiddenWindow() { if (handle) DestroyWindow(handle); }
 };
 
+void BakeMaterialPack(const Inventory& inventory, HMODULE game, const wchar_t* compilerPath, const wchar_t* path) {
+    legacy_program::ModernCompiler compiler(compilerPath);
+    std::vector<native_scene::StoredPass> passes;
+    auto append = [&](const Use& use) -> native_scene::StoredPass& {
+        auto source = FindResourceW(game, use.resource.c_str(), MAKEINTRESOURCEW(10));
+        auto* bytes = source ? LockResource(LoadResource(game, source)) : nullptr;
+        if (!bytes) throw std::runtime_error("Material resource missing");
+        auto& pass = passes.emplace_back();
+        pass.effect.assign(use.resource.begin(),use.resource.end());
+        pass.technique = use.technique;
+        pass.index = use.index;
+        pass.techniqueIndex = use.techniqueIndex;
+        const auto quality=inventory.quality.at({use.resource,use.techniqueIndex});
+        pass.shaderLevel=quality.shader;
+        pass.shadowLevel=quality.shadow;
+        pass.passCount=quality.passes;
+        pass.parameters = inventory.parameters.at({use.resource,use.techniqueIndex});
+        if (!pass.index && !pass.techniqueIndex) pass.globals=inventory.globals.at(use.resource);
+        pass.sourceHash = native_scene::EffectHash(bytes,SizeofResource(game,source));
+        return pass;
+    };
+    auto compile = [&](const std::string& source, bool vertex, Bytecode& bytes) {
+        Com<IDxcBlob> blob;
+        compiler.Compile(source,vertex,false,blob);
+        const auto* data = static_cast<const unsigned char*>(blob->GetBufferPointer());
+        bytes.assign(data,data+blob->GetBufferSize());
+    };
+    for (const auto& pair : inventory.explicitPairs) {
+        auto& pass=append(pair.use);
+        const auto vs=legacy_program::Translate(pair.vertex->data(),pair.vertex->size());
+        const auto ps=legacy_program::LinkPixelInputs(vs,legacy_program::Translate(pair.pixel->data(),pair.pixel->size()));
+        compile(vs,true,pass.vertex);
+        compile(ps,false,pass.pixel);
+    }
+    for (const auto& fixed : inventory.fixed) append(fixed.use);
+    if (inventory.rejectedEffects || inventory.passes != passes.size() || passes.empty())
+        throw std::runtime_error("Incomplete material pack");
+    const std::filesystem::path output(path);
+    const auto temporary = output.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    try {
+        native_scene::SaveMaterialPack(temporary,passes);
+        if (!MoveFileExW(temporary.c_str(),path,MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("Install baked material pack");
+    } catch (...) { DeleteFileW(temporary.c_str()); throw; }
+    std::wprintf(L"Baked %zu programmable passes and %zu fixed-function records\n",inventory.explicitPairs.size(),inventory.fixed.size());
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2 && argc != 4) {
-        std::fprintf(stderr, "Usage: check_legacy_shader_translation.exe <speed.exe> [<DXIL compiler DLL> <SPIR-V compiler DLL>]\n");
+    const bool bake = argc == 5 && !wcscmp(argv[2],L"--bake-d3d12");
+    if (argc != 2 && argc != 4 && !bake) {
+        std::fprintf(stderr, "Usage: check_legacy_shader_translation.exe <speed.exe> [<DXIL compiler DLL> <SPIR-V compiler DLL>]\n"
+                             "       check_legacy_shader_translation.exe <speed.exe> --bake-d3d12 <DXIL compiler DLL> <output pack>\n");
         return 1;
     }
     try {
@@ -507,15 +592,19 @@ int wmain(int argc, wchar_t** argv) {
         Com<IDirect3DDevice9Ex> reflectionDevice;
         Require(api->CreateDeviceEx(0, D3DDEVTYPE_HAL, window.handle, D3DCREATE_HARDWARE_VERTEXPROCESSING,
                                     &present, nullptr, reflectionDevice.Put()), "Create D3D9Ex reflection device");
-        Com<ID3D11Device> nativeDevice;
-        Require(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-                                  D3D11_SDK_VERSION, nativeDevice.Put(), nullptr, nullptr), "Create native D3D11 device");
         Inventory inventory{};
         inventory.reflectionDevice = reflectionDevice.Get();
         if (!EnumResourceNamesW(game.handle, MAKEINTRESOURCEW(10), &CollectEffect,
                                 reinterpret_cast<LONG_PTR>(&inventory))) {
             throw std::runtime_error("Could not enumerate executable RCDATA");
         }
+        if (bake) {
+            BakeMaterialPack(inventory,game.handle,argv[3],argv[4]);
+            return 0;
+        }
+        Com<ID3D11Device> nativeDevice;
+        Require(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+                                  D3D11_SDK_VERSION, nativeDevice.Put(), nullptr, nullptr), "Create native D3D11 device");
         const bool complete = PrintCoverage(inventory, nativeDevice.Get());
         const bool parity = ComparePixelOutputs(inventory, nativeDevice.Get());
         const bool linked = CheckLinks(inventory, nativeDevice.Get());

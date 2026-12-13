@@ -44,21 +44,20 @@ static int g_keyBind[MAX_PLAYERS][NUM_BIND];
 static int g_dev[MAX_PLAYERS] = { -1, 1, 2, 3 };   // per player: -1 keyboard, 0..3 XInput controller
 static int g_gamePad = -1;                // XInput pad that the game's own input (port 0) also reads
 
-static float PadValue(const XINPUT_GAMEPAD& p, int code) {
+static float PadValue(const XINPUT_GAMEPAD& p, int code, const pad_precision::Axes& a) {
     if (code <= PI_NONE || code >= PI_COUNT) return 0.f;
     if (code <= PI_DRIGHT) return (p.wButtons & kPadButtonMask[code]) ? 1.f : 0.f;
-    int th = cfg.triggerThreshold, dz = cfg.stickDeadzone;
     switch (code) {
-        case PI_LT: return p.bLeftTrigger > th ? (p.bLeftTrigger - th) / (255.f - th) : 0.f;
-        case PI_RT: return p.bRightTrigger > th ? (p.bRightTrigger - th) / (255.f - th) : 0.f;
-        case PI_LSL: return Axis(p.sThumbLX, dz, -1);
-        case PI_LSR: return Axis(p.sThumbLX, dz, 1);
-        case PI_LSU: return Axis(p.sThumbLY, dz, 1);
-        case PI_LSD: return Axis(p.sThumbLY, dz, -1);
-        case PI_RSL: return Axis(p.sThumbRX, dz, -1);
-        case PI_RSR: return Axis(p.sThumbRX, dz, 1);
-        case PI_RSU: return Axis(p.sThumbRY, dz, 1);
-        case PI_RSD: return Axis(p.sThumbRY, dz, -1);
+        case PI_LT: return a.lt;
+        case PI_RT: return a.rt;
+        case PI_LSL: return std::max(0.f,-a.lx);
+        case PI_LSR: return std::max(0.f, a.lx);
+        case PI_LSU: return std::max(0.f,-a.ly);
+        case PI_LSD: return std::max(0.f, a.ly);
+        case PI_RSL: return std::max(0.f,-a.rx);
+        case PI_RSR: return std::max(0.f, a.rx);
+        case PI_RSU: return std::max(0.f,-a.ry);
+        case PI_RSD: return std::max(0.f, a.ry);
     }
     return 0.f;
 }
@@ -185,14 +184,22 @@ static void FASTCALL Dev_Poll(P2Device* self, void*) {
         return;
     }
 
-    if (!pXInputGetState) return;
-    XINPUT_STATE st; memset(&st, 0, sizeof st);
-    DWORD r = pXInputGetState(dev, &st);
+    if (!GameHasFocus()) return;
+    XINPUT_STATE st{};
+    pad_precision::Raw raw{};
+    DWORD r = ReadGamepad(dev, &st, nullptr, &raw);
     int connected = (r == ERROR_SUCCESS);
-    if (connected != g_lastPadState[pl]) { Log("Player %d controller (XInput %d) %s", pl + 1, dev, connected ? "connected" : "NOT connected"); g_lastPadState[pl] = connected; }
+    if (connected != g_lastPadState[pl]) { Log("Player %d controller (SDL %d) %s", pl + 1, dev, connected ? "connected" : "NOT connected"); g_lastPadState[pl] = connected; }
     if (!connected) return;
     const XINPUT_GAMEPAD& p = st.Gamepad;
-    for (int i = 0; i < NUM_BIND; i++) c[kActions[i].channel] = mx(c[kActions[i].channel], PadValue(p, g_padBind[pl][i]));
+    auto options = pad_precision::settings;
+    // Preserve explicit thresholds from older split-screen configurations.
+    if (cfg.stickDeadzone >= 0)
+        options.leftStick = options.rightStick = std::min(32766,cfg.stickDeadzone)/32767.f;
+    if (cfg.triggerThreshold >= 0)
+        options.leftTrigger = options.rightTrigger = std::min(254,cfg.triggerThreshold)/255.f;
+    const auto axes = pad_precision::Filter(raw, options);
+    for (int i = 0; i < NUM_BIND; i++) c[kActions[i].channel] = mx(c[kActions[i].channel], PadValue(p, g_padBind[pl][i], axes));
     auto B = [&](WORD m) { return (p.wButtons & m) ? 1.f : 0.f; };
     c[10] = B(XINPUT_GAMEPAD_DPAD_UP);
     c[11] = B(XINPUT_GAMEPAD_DPAD_DOWN);
@@ -201,8 +208,9 @@ static void FASTCALL Dev_Poll(P2Device* self, void*) {
     c[23] = B(XINPUT_GAMEPAD_A);
     // menu actions (skipped for the pad the game already reads itself, to avoid double moves)
     if (dev != g_gamePad) {
-        float sl = Axis(p.sThumbLX, cfg.stickDeadzone, -1), sr = Axis(p.sThumbLX, cfg.stickDeadzone, 1);
-        float su = Axis(p.sThumbLY, cfg.stickDeadzone, 1), sd = Axis(p.sThumbLY, cfg.stickDeadzone, -1);
+        const int menuDead = cfg.stickDeadzone < 0 ? 7849 : std::min(32766,cfg.stickDeadzone);
+        float sl = Axis(p.sThumbLX, menuDead, -1), sr = Axis(p.sThumbLX, menuDead, 1);
+        float su = Axis(p.sThumbLY, menuDead, 1), sd = Axis(p.sThumbLY, menuDead, -1);
         c[19] = mx(B(XINPUT_GAMEPAD_DPAD_LEFT), sl > 0.5f ? 1.f : 0.f);
         c[20] = mx(B(XINPUT_GAMEPAD_DPAD_RIGHT), sr > 0.5f ? 1.f : 0.f);
         c[21] = mx(B(XINPUT_GAMEPAD_DPAD_UP), su > 0.5f ? 1.f : 0.f);

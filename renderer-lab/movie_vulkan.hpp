@@ -193,7 +193,8 @@ public:
         VkRequire(BindBufferMemory(device, buffer.buffer, buffer.memory, 0), "vkBindBufferMemory");
     }
 
-    void MakeImage(VulkanImage& image, Extent size, VkFormat format, VkImageUsageFlags usage) {
+    void MakeImage(VulkanImage& image, Extent size, VkFormat format, VkImageUsageFlags usage,
+                   VkImageAspectFlags aspect=VK_IMAGE_ASPECT_COLOR_BIT) {
         auto desc = VkInfo<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         desc.imageType = VK_IMAGE_TYPE_2D;
         desc.format = format;
@@ -213,7 +214,7 @@ public:
         view.image = image.image;
         view.viewType = VK_IMAGE_VIEW_TYPE_2D;
         view.format = format;
-        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        view.subresourceRange = {aspect, 0, 1, 0, 1};
         VkRequire(CreateImageView(device, &view, nullptr, &image.view), "vkCreateImageView");
     }
 

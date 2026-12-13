@@ -8,16 +8,41 @@ constexpr int motionBlurMax = 200;
 int filtersPreference = -1;
 int blurPreference = -1;
 int blurStrength = 100;
+using camera_treatment::ColorProfile;
+constexpr ColorProfile colorProfiles[]{ColorProfile::Original, ColorProfile::NeoGrave, ColorProfile::MrReal};
+ColorProfile colorProfilePreference = ColorProfile::LegacyDefault;
+constexpr wchar_t colorProfileSettingKey[] = L"ColorProfile";
 constexpr wchar_t bloomSettingKey[] = L"Bloom";
 constexpr wchar_t lensFlareSettingKey[] = L"LensFlare";
+constexpr wchar_t chromaticAberrationSettingKey[] = L"ChromaticAberration";
 bool bloomEnabled = false;
 bool lensFlareEnabled = false;
+bool chromaticAberrationEnabled = true;
 bool opticalEffectsInstalled = false;
 float blurMultiplier = 1.1f;
 unsigned renderScaleTenths = 10;
+int savedRenderScale = -1;
+unlimited_performance::Mode performanceMode = unlimited_performance::Mode::Automatic;
 bool effectsPageInstalled = false;
 bool blurIntensityInstalled = false;
 wchar_t videoPreferences[MAX_PATH]{};
+
+void ApplyHardwarePerformance() {
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    const auto systemMemory = GlobalMemoryStatusEx(&memory) ? memory.ullTotalPhys : 0;
+    DXGI_ADAPTER_DESC1 graphics{};
+    const bool known = adapter && SUCCEEDED(adapter->GetDesc1(&graphics));
+    lightweightRendering = unlimited_performance::Lightweight(performanceMode, availableThreads, systemMemory,
+                                                                known, graphics.DedicatedVideoMemory);
+    renderScaleTenths = savedRenderScale >= int(minRenderScale) ?
+        static_cast<unsigned>(savedRenderScale) : lightweightRendering ? 8u : 10u;
+    unlimited_split_screen::SetRenderScale(renderScaleTenths);
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Performance: mode=%u lightweight=%u render_scale=%u%% material_mask_edge=%u\n",
+                     unsigned(performanceMode), lightweightRendering, renderScaleTenths * 10,
+                     lightweightRendering ? 512 : 2048);
+}
 
 void LoadVideoEffectsSettings() {
     if (!settingsPath[0]) return;
@@ -29,16 +54,29 @@ void LoadVideoEffectsSettings() {
     };
     filtersPreference = std::clamp(read(L"GameFilters", -1), -1, 1);
     blurPreference = std::clamp(read(L"MotionBlur", -1), -1, 1);
+    const auto profile = static_cast<ColorProfile>(read(colorProfileSettingKey, 0));
+    colorProfilePreference = std::find(std::begin(colorProfiles), std::end(colorProfiles), profile) != std::end(colorProfiles)
+        ? profile : ColorProfile::LegacyDefault;
     bloomEnabled = read(bloomSettingKey, 0) == 1;
     lensFlareEnabled = read(lensFlareSettingKey, 0) == 1;
-    blurStrength = std::clamp(read(L"MotionBlurIntensity", 100), 10, motionBlurMax);
+    chromaticAberrationEnabled = read(chromaticAberrationSettingKey, 1) == 1;
+    const int ambient = read(ambientMethodKey, static_cast<int>(defaultAmbientMethod));
+    ambientMethod = ambient >= 0 && ambient < static_cast<int>(AmbientMethod::Count)
+        ? static_cast<AmbientMethod>(ambient) : defaultAmbientMethod;
+    ambientStrength = std::clamp(read(ambientStrengthKey, 100), 0, 175);
+    const auto scenic = static_cast<unsigned>(read(scenicBlurKey, 0));
+    scenicBlurMode = scenic < unsigned(scenic_blur::Mode::Count)
+        ? static_cast<scenic_blur::Mode>(scenic) : scenic_blur::Mode::Off;
+    blurStrength = std::clamp(read(L"MotionBlurIntensity", 100), 0, motionBlurMax);
     blurMultiplier = 1.1f * blurStrength / 100.f;
-    renderScaleTenths = std::clamp(read(L"RenderScaleTenths", LowThreadBudget() ? 8 : 10), int(minRenderScale), int(maxRenderScale));
+    const int scale = read(L"RenderScaleTenths", -1);
+    savedRenderScale = scale < 0 ? -1 : std::clamp(scale, int(minRenderScale), int(maxRenderScale));
+    performanceMode = unlimited_performance::ReadMode(read(L"PerformanceMode", 0));
     rearviewEffects = static_cast<RearviewEffects>(std::clamp(read(rearviewEffectsKey, 0), 0, 2));
     unlimited_textures::Open(settingsPath);
     unlimited_textures::preference = unlimited_textures::ReadQuality(read(unlimited_textures::preferenceKey, 0));
     unlimited_textures::startup = unlimited_textures::preference;
-    unlimited_split_screen::SetRenderScale(renderScaleTenths);
+    ApplyHardwarePerformance();
 }
 
 void ApplyPostPreferences() {
@@ -109,47 +147,59 @@ EATraxPlaylistEntry* ActiveEATraxPlaylist(int& count) {
     return playlist;
 }
 
-bool EATraxFullyActive() {
-    int count;
-    const auto* playlist = ActiveEATraxPlaylist(count);
-    return playlist && std::all_of(playlist, playlist + count, [](auto entry) { return entry.playability == 3; });
-}
-
-bool RestoreEATraxRotation() {
+extern "C" bool UnlimitedRestoreLegacyTrax() {
     int count;
     auto* playlist = ActiveEATraxPlaylist(count);
     if (!playlist) return false;
-    for (int row = 0; row < count; ++row) playlist[row].playability = 3;
+    wchar_t file[MAX_PATH]{};
+    if (!unlimited_settings::UserFile(file, L"Audio")) return false;
+    if (GetPrivateProfileIntW(L"Audio", L"StockTraxRotation", 0, file) == 1) return true;
+    // The removed option set every entry to Both. Use the same authored
+    // placement tags as stock profile initialization and preserve row order.
+    if (std::all_of(playlist, playlist + count, [](auto entry) { return entry.playability == 3; })) {
+        auto** songs = GameValue<std::uint8_t**>(0x5123d0);
+        for (int row = 0; row < count; ++row) {
+            const auto* tag = HudField<const char*>(songs[playlist[row].index], 0x0c);
+            if (!tag) continue;
+            playlist[row].playability = _stricmp(tag, "FE") == 0 ? 1 :
+                                        _stricmp(tag, "IG") == 0 ? 2 :
+                                        _stricmp(tag, "AL") == 0 ? 3 : 0;
+        }
+        GameFunction<void (__cdecl*)(bool)>(0x0df330)(true);
+    }
+    WritePrivateProfileStringW(L"Audio", L"StockTraxRotation", L"1", file);
     return true;
 }
 
-void __cdecl InitializeNewEATraxPlaylist(bool reset) {
-    RestoreEATraxRotation();
-    GameFunction<void (__cdecl*)(bool)>(0x0df330)(reset);
+struct LocalMenuTitles { const char *bloom, *flare, *startupMusic; };
+const LocalMenuTitles& LocalTitles(int language) {
+    static constexpr LocalMenuTitles titles[]{
+        {"Bloom", "Lens Flare", "Startup music player"},
+        {u8"Halo lumineux", "Reflets de lentille", u8"Lecteur au démarrage"},
+        {u8"Lichtschein", "Linsenreflexe", "Musikplayer beim Start"},
+        {"Bagliore", "Riflessi della lente", "Lettore all'avvio"},
+        {"Resplandor", "Destellos de lente", "Reproductor al iniciar"},
+        {"Lichtgloed", "Lensreflecties", "Muziekspeler bij opstarten"},
+        {u8"Ljusglöd", "Linsreflexer", "Musikspelare vid start"},
+        {u8"Lysglød", "Linsegenskin", "Musikafspiller ved start"},
+        {u8"빛 번짐", u8"렌즈 플레어", u8"시작 음악 플레이어"},
+        {u8"泛光", u8"鏡頭光暈", u8"啟動時的音樂播放器"},
+        {u8"ブルーム", u8"レンズフレア", u8"起動時の音楽プレーヤー"},
+        {u8"แสงฟุ้ง", u8"แสงแฟลร์เลนส์", u8"เครื่องเล่นเพลงเมื่อเริ่มเกม"},
+        {u8"Poświata", "Flara obiektywu", "Odtwarzacz przy uruchomieniu"},
+        {u8"Valon hehku", "Linssiheijastukset", "Musiikkisoitin alussa"},
+    };
+    return titles[language >= 0 && language < static_cast<int>(std::size(titles)) ? language : 0];
 }
 
-bool InstallEATraxDefaults() {
-    return RedirectCall(0x1ab84d, 0x0df330, reinterpret_cast<std::uintptr_t>(&InitializeNewEATraxPlaylist));
-}
-
-struct EATraxLabels { const char* restore; const char* active; };
-EATraxLabels EATraxText(int language) {
-    switch (language) {
-    case 1: return {"Tout activer", "Tout est actif"};
-    case 2: return {"Alle aktivieren", "Alle aktiv"};
-    case 3: return {"Attiva tutti", "Tutti attivi"};
-    case 4: return {"Activar todas", "Todas activas"};
-    case 5: return {"Alles inschakelen", "Alles actief"};
-    case 6: return {"Aktivera alla", "Alla aktiva"};
-    case 7: return {u8"Aktivér alle", "Alle aktive"};
-    case 8: return {u8"모두 켜기", u8"모두 활성화됨"};
-    case 9: return {u8"全部啟用", u8"全部已啟用"};
-    case 10: return {u8"すべて有効にする", u8"すべて有効"};
-    case 11: return {u8"เปิดเพลงทั้งหมด", u8"เปิดทั้งหมดแล้ว"};
-    case 12: return {u8"Włącz wszystkie", "Wszystkie aktywne"};
-    case 13: return {u8"Ota kaikki käyttöön", u8"Kaikki käytössä"};
-    default: return {"Enable all", "All enabled"};
-    }
+const char* ChromaticAberrationTitle(int language) {
+    static constexpr const char* titles[]{
+        "Chromatic aberration", u8"Aberration chromatique", "Chromatische Aberration",
+        "Aberrazione cromatica", u8"Aberración cromática", "Chromatische aberratie",
+        "Kromatisk aberration", "Kromatisk aberration", u8"색수차", u8"色差", u8"色収差",
+        u8"ความคลาดสี", "Aberracja chromatyczna", u8"Väripoikkeama",
+    };
+    return titles[language >= 0 && language < static_cast<int>(std::size(titles)) ? language : 0];
 }
 
 // Language IDs match the game's language table.
@@ -199,12 +249,63 @@ TextureQualityLabels TextureQualityText(int language) {
     }
 }
 
-enum class VideoEffect { Filters, Blur, Strength, Scale, Rearview, Tracks, Textures, Bloom, LensFlare };
+enum class VideoEffect { Filters, ColorProfile, Blur, Strength, Scale, Rearview, Textures, Bloom, LensFlare,
+                         ChromaticAberration, AmbientOcclusion, AmbientStrength, ScenicBlur };
 
 bool PostEffectEnabled(VideoEffect setting) {
     const bool filters = setting == VideoEffect::Filters;
     const auto preference = filters ? filtersPreference : blurPreference;
     return preference >= 0 ? preference != 0 : GameValue<int>(filters ? visualTreatment : motionBlurEnable) != 0;
+}
+
+bool UsesLegacyConsoleGrade();
+
+ColorProfile ActiveColorProfile() {
+    // Existing installations keep their renderer's previous grade until the player picks a profile.
+    if (colorProfilePreference == ColorProfile::LegacyDefault)
+        return UsesLegacyConsoleGrade() ? ColorProfile::NeoGrave : ColorProfile::Original;
+    return colorProfilePreference;
+}
+
+struct ColorProfileLabels { const char* title; const char* original; };
+
+ColorProfileLabels ColorProfileText(int language) {
+    switch (language) {
+    case 1: return {"Profils de couleur", "Original"};
+    case 2: return {"Farbprofile", "Original"};
+    case 3: return {"Profili colore", "Originale"};
+    case 4: return {"Perfiles de color", "Original"};
+    case 5: return {"Kleurprofielen", "Origineel"};
+    case 6: return {u8"Färgprofiler", "Original"};
+    case 7: return {"Farveprofiler", "Original"};
+    case 8: return {u8"색상 프로필", u8"원본"};
+    case 9: return {u8"色彩設定檔", u8"原始"};
+    case 10: return {u8"カラープロファイル", u8"オリジナル"};
+    case 11: return {u8"โปรไฟล์สี", u8"ดั้งเดิม"};
+    case 12: return {u8"Profile kolorów", u8"Oryginalny"};
+    case 13: return {u8"Väriprofiilit", u8"Alkuperäinen"};
+    default: return {"Color profiles", "Original"};
+    }
+}
+
+const char* AmbientOcclusionTitle(int language) {
+    static constexpr const char* titles[]{
+        "Ambient occlusion", "Occlusion ambiante", u8"Umgebungsverdeckung",
+        "Occlusione ambientale", u8"Oclusión ambiental", "Omgevingsocclusie",
+        "Ambient occlusion", "Ambient occlusion", u8"앰비언트 오클루전", u8"環境光遮蔽",
+        u8"アンビエントオクルージョン", u8"การบดบังแสงแวดล้อม", "Okluzja otoczenia", u8"Ympäristön varjostus"
+    };
+    return titles[language >= 0 && language < static_cast<int>(std::size(titles)) ? language : 0];
+}
+
+const char* AmbientStrengthTitle(int language) {
+    static constexpr const char* titles[]{
+        "AO intensity", u8"Intensité de l’occlusion", u8"AO-Stärke",
+        u8"Intensità occlusione", u8"Intensidad de oclusión", "AO-intensiteit",
+        "AO-intensitet", "AO-styrke", u8"오클루전 강도", u8"環境光遮蔽強度",
+        u8"オクルージョンの強さ", u8"ความเข้มของแสงบดบัง", u8"Intensywność okluzji", u8"Varjostuksen voimakkuus"
+    };
+    return titles[language >= 0 && language < static_cast<int>(std::size(titles)) ? language : 0];
 }
 
 template<VideoEffect setting>
@@ -214,12 +315,10 @@ void __fastcall DrawVideoEffect(std::uint8_t* option) {
     if constexpr (setting == VideoEffect::Bloom || setting == VideoEffect::LensFlare) {
         constexpr bool bloom = setting == VideoEffect::Bloom;
         const bool enabled = bloom ? bloomEnabled : lensFlareEnabled;
-        SetOptionText(option, bloom ? "Bloom" : "Lens Flare", enabled ? text.on : text.off);
-    } else if constexpr (setting == VideoEffect::Tracks) {
-        const auto songs = EATraxText(language);
-        using FindString = const char* (__fastcall*)(void*, std::uint32_t);
-        const auto* title = GameFunction<FindString>(0x16bb80)(nullptr, 0xdcfb6b36);
-        SetOptionText(option, title ? title : "EA Trax", EATraxFullyActive() ? songs.active : songs.restore);
+        const auto& names = LocalTitles(language);
+        SetOptionText(option, bloom ? names.bloom : names.flare, enabled ? text.on : text.off);
+    } else if constexpr (setting == VideoEffect::ChromaticAberration) {
+        SetOptionText(option, ChromaticAberrationTitle(language), chromaticAberrationEnabled ? text.on : text.off);
     } else if constexpr (setting == VideoEffect::Rearview) {
         const auto mirror = RearviewEffectsText(language);
         const char* values[]{text.off, mirror.lights, mirror.particles};
@@ -236,6 +335,47 @@ void __fastcall DrawVideoEffect(std::uint8_t* option) {
     } else if constexpr (setting == VideoEffect::Filters || setting == VideoEffect::Blur) {
         SetOptionText(option, setting == VideoEffect::Filters ? text.filters : text.motionBlur,
                       PostEffectEnabled(setting) ? text.on : text.off);
+    } else if constexpr (setting == VideoEffect::AmbientOcclusion) {
+        const auto method = unsigned(ambientDepth.native12 ? ambient_occlusion::ForD3D12(ambientMethod) : ambientMethod);
+        SetOptionText(option, AmbientOcclusionTitle(language), method ? ambientLabels[method] : text.off);
+    } else if constexpr (setting == VideoEffect::AmbientStrength) {
+        char value[8]{};
+        std::snprintf(value, sizeof(value), "%d%%", ambientStrength);
+        SetOptionText(option, AmbientStrengthTitle(language), ambientMethod == AmbientMethod::Off ? "-" : value);
+    } else if constexpr (setting == VideoEffect::ScenicBlur) {
+        static constexpr struct Labels {
+            const char* title;
+            const char* modes[3];
+            const char* unavailable;
+        } labels[]{
+            {"Scenic blur", {"Adaptive", "Soft", "Cinematic"}, "Unavailable"},
+            {u8"Flou de décor", {"Adaptatif", "Doux", u8"Cinéma"}, "Indisponible"},
+            {u8"Hintergrundunschärfe", {"Adaptiv", "Weich", "Filmisch"}, u8"Nicht verfügbar"},
+            {"Sfocatura scenica", {"Adattiva", "Leggera", "Cinema"}, "Non disponibile"},
+            {u8"Desenfoque escénico", {"Adaptativo", "Suave", u8"Cinematográfico"}, "No disponible"},
+            {"Omgevingsvervaging", {"Adaptief", "Zacht", "Filmisch"}, "Niet beschikbaar"},
+            {u8"Bakgrundsoskärpa", {"Adaptiv", "Mjuk", "Filmisk"}, u8"Ej tillgänglig"},
+            {u8"Baggrundssløring", {"Adaptiv", u8"Blød", "Filmisk"}, u8"Utilgængelig"},
+            {u8"배경 흐림", {u8"적응형", u8"부드럽게", u8"영화풍"}, u8"사용 불가"},
+            {u8"場景模糊", {u8"自適應", u8"柔和", u8"電影"}, u8"無法使用"},
+            {u8"背景ぼかし", {u8"自動調整", u8"ソフト", u8"シネマ"}, u8"利用不可"},
+            {u8"เบลอฉาก", {u8"ปรับตามฉาก", u8"นุ่มนวล", u8"ภาพยนตร์"}, u8"ไม่พร้อมใช้งาน"},
+            {u8"Rozmycie tła", {"Adaptacyjne", u8"Miękkie", "Filmowe"}, u8"Niedostępne"},
+            {"Taustan sumennus", {"Mukautuva", u8"Pehmeä", "Elokuvamainen"}, "Ei saatavilla"}
+        };
+        const auto& names = labels[language >= 0 && language < static_cast<int>(std::size(labels)) ? language : 0];
+        const auto settingValue = unsigned(scenicBlurMode);
+        const char* value = settingValue ? names.modes[settingValue - 1] : text.off;
+        SetOptionText(option, names.title, ScenicBlurAvailable() ? value : names.unavailable);
+    } else if constexpr (setting == VideoEffect::ColorProfile) {
+        const auto labels = ColorProfileText(language);
+        const char* name = labels.original;
+        switch (ActiveColorProfile()) {
+        case ColorProfile::NeoGrave: name = "Neo Grave"; break;
+        case ColorProfile::MrReal: name = "Mr. Real"; break;
+        default: break;
+        }
+        SetOptionText(option, labels.title, name);
     } else {
         char value[24]{};
         if constexpr (setting == VideoEffect::Strength) {
@@ -250,8 +390,10 @@ void __fastcall DrawVideoEffect(std::uint8_t* option) {
     }
 }
 
-// The sibling widget is recreated by the game on every page transition.
+// The sibling widgets are recreated by the game on every page transition.
 std::uint8_t* blurIntensityOption = nullptr;
+std::uint8_t* colorProfileOption = nullptr;
+std::uint8_t* ambientStrengthOption = nullptr;
 
 template<VideoEffect setting>
 void __fastcall ChangeVideoEffect(std::uint8_t* option, void*, const char*, std::int32_t message) {
@@ -262,9 +404,9 @@ void __fastcall ChangeVideoEffect(std::uint8_t* option, void*, const char*, std:
         auto& enabled = bloom ? bloomEnabled : lensFlareEnabled;
         if (!SaveVideoSetting(bloom ? bloomSettingKey : lensFlareSettingKey, !enabled)) return;
         enabled = !enabled;
-    } else if constexpr (setting == VideoEffect::Tracks) {
-        if (EATraxFullyActive() || !RestoreEATraxRotation()) return;
-        GameFunction<void (__cdecl*)(bool)>(0x0df330)(true);
+    } else if constexpr (setting == VideoEffect::ChromaticAberration) {
+        if (!SaveVideoSetting(chromaticAberrationSettingKey, !chromaticAberrationEnabled)) return;
+        chromaticAberrationEnabled = !chromaticAberrationEnabled;
     } else if constexpr (setting == VideoEffect::Rearview) {
         const int next = (static_cast<int>(rearviewEffects) + direction + 3) % 3;
         if (!SaveVideoSetting(rearviewEffectsKey, next)) return;
@@ -280,15 +422,43 @@ void __fastcall ChangeVideoEffect(std::uint8_t* option, void*, const char*, std:
         (filters ? filtersPreference : blurPreference) = next;
         ApplyPostPreferences();
         if (!filters && blurIntensityOption) DrawVideoEffect<VideoEffect::Strength>(blurIntensityOption);
+        if (filters && colorProfileOption && colorProfilePreference == ColorProfile::LegacyDefault)
+            DrawVideoEffect<VideoEffect::ColorProfile>(colorProfileOption);
+    } else if constexpr (setting == VideoEffect::AmbientOcclusion) {
+        const int count = int(ambientDepth.native12 ? AmbientMethod::Horizon : AmbientMethod::Count);
+        const auto current = ambientDepth.native12 ? ambient_occlusion::ForD3D12(ambientMethod) : ambientMethod;
+        const int next = (int(current) + direction + count) % count;
+        if (!SaveVideoSetting(ambientMethodKey, next)) return;
+        ambientMethod = static_cast<AmbientMethod>(next);
+        ambientRetryAt = ambientRetry12At = 0;
+        if (ambientStrengthOption) DrawVideoEffect<VideoEffect::AmbientStrength>(ambientStrengthOption);
+    } else if constexpr (setting == VideoEffect::AmbientStrength) {
+        if (ambientMethod == AmbientMethod::Off) return;
+        const int next = std::clamp(ambientStrength + direction * 5, 0, 175);
+        if (next == ambientStrength || !SaveVideoSetting(ambientStrengthKey, next)) return;
+        ambientStrength = next;
+    } else if constexpr (setting == VideoEffect::ScenicBlur) {
+        if (!ScenicBlurAvailable()) return;
+        constexpr int count = static_cast<int>(scenic_blur::Mode::Count);
+        const int next = (static_cast<int>(scenicBlurMode) + direction + count) % count;
+        if (!SaveVideoSetting(scenicBlurKey, next)) return;
+        scenicBlurMode = static_cast<scenic_blur::Mode>(next);
+    } else if constexpr (setting == VideoEffect::ColorProfile) {
+        const auto current = std::find(std::begin(colorProfiles), std::end(colorProfiles), ActiveColorProfile());
+        constexpr int count = std::size(colorProfiles);
+        const auto next = colorProfiles[(current - std::begin(colorProfiles) + direction + count) % count];
+        if (!SaveVideoSetting(colorProfileSettingKey, static_cast<int>(next))) return;
+        colorProfilePreference = next;
     } else if constexpr (setting == VideoEffect::Strength) {
         if (!PostEffectEnabled(VideoEffect::Blur)) return;
-        const int next = std::clamp(blurStrength + direction * 10, 10, motionBlurMax);
+        const int next = std::clamp(blurStrength + direction * 10, 0, motionBlurMax);
         if (next == blurStrength || !SaveVideoSetting(L"MotionBlurIntensity", next)) return;
         blurStrength = next;
         blurMultiplier = 1.1f * blurStrength / 100.f;
     } else {
         const int next = std::clamp(int(renderScaleTenths) + direction, int(minRenderScale), int(maxRenderScale));
         if (next == int(renderScaleTenths) || !SaveVideoSetting(L"RenderScaleTenths", next)) return;
+        savedRenderScale = next;
         renderScaleTenths = next;
         unlimited_split_screen::SetRenderScale(renderScaleTenths);
     }
@@ -313,21 +483,31 @@ bool InstallMotionBlurIntensity() {
 }
 
 void BuildVideoEffectsPage(std::uint8_t* screen) {
-    static std::array<void*,15> filters{}, blur{}, intensity{}, scale{}, mirror{}, tracks{}, textures{}, bloom{}, flare{};
+    static std::array<void*,15> filters{}, color{}, ambient{}, ambientIntensity{}, blur{}, intensity{}, scale{}, mirror{}, textures{}, bloom{}, flare{}, chromatic{}, scenic{};
     if (unlimited_textures::installed)
         AddUnlimitedVideoOption(screen, textures, &ChangeVideoEffect<VideoEffect::Textures>, &DrawVideoEffect<VideoEffect::Textures>);
     AddUnlimitedVideoOption(screen, filters, &ChangeVideoEffect<VideoEffect::Filters>, &DrawVideoEffect<VideoEffect::Filters>);
     if (opticalEffectsInstalled) {
+        colorProfileOption = AddUnlimitedVideoOption(screen, color, &ChangeVideoEffect<VideoEffect::ColorProfile>,
+                                                     &DrawVideoEffect<VideoEffect::ColorProfile>);
+        if (ambientDepth.available || ambientDepth.native12) {
+            AddUnlimitedVideoOption(screen, ambient, &ChangeVideoEffect<VideoEffect::AmbientOcclusion>,
+                                    &DrawVideoEffect<VideoEffect::AmbientOcclusion>);
+            ambientStrengthOption = AddUnlimitedVideoOption(screen, ambientIntensity, &ChangeVideoEffect<VideoEffect::AmbientStrength>,
+                                                             &DrawVideoEffect<VideoEffect::AmbientStrength>);
+        }
         AddUnlimitedVideoOption(screen, bloom, &ChangeVideoEffect<VideoEffect::Bloom>, &DrawVideoEffect<VideoEffect::Bloom>);
         AddUnlimitedVideoOption(screen, flare, &ChangeVideoEffect<VideoEffect::LensFlare>, &DrawVideoEffect<VideoEffect::LensFlare>);
     }
     AddUnlimitedVideoOption(screen, blur, &ChangeVideoEffect<VideoEffect::Blur>, &DrawVideoEffect<VideoEffect::Blur>);
     if (blurIntensityInstalled)
         blurIntensityOption = AddUnlimitedVideoOption(screen, intensity, &ChangeVideoEffect<VideoEffect::Strength>, &DrawVideoEffect<VideoEffect::Strength>);
+    AddUnlimitedVideoOption(screen, scenic, &ChangeVideoEffect<VideoEffect::ScenicBlur>, &DrawVideoEffect<VideoEffect::ScenicBlur>);
+    if (opticalEffectsInstalled)
+        AddUnlimitedVideoOption(screen, chromatic, &ChangeVideoEffect<VideoEffect::ChromaticAberration>, &DrawVideoEffect<VideoEffect::ChromaticAberration>);
     AddUnlimitedVideoOption(screen, scale, &ChangeVideoEffect<VideoEffect::Scale>, &DrawVideoEffect<VideoEffect::Scale>);
     if (rearviewEffectsInstalled)
         AddUnlimitedVideoOption(screen, mirror, &ChangeVideoEffect<VideoEffect::Rearview>, &DrawVideoEffect<VideoEffect::Rearview>);
-    AddUnlimitedVideoOption(screen, tracks, &ChangeVideoEffect<VideoEffect::Tracks>, &DrawVideoEffect<VideoEffect::Tracks>);
 }
 
 void LabelVideoPageButton(const char* package, std::uint8_t page) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "nfs_shadow_filter.hpp"
+#include "nfs_streaming_io.hpp"
 
 // The installed resource is indexed by PC TextureInfo hash. Keep the index
 // and one open handle, and read mip data only when the game creates a texture.
@@ -27,6 +28,8 @@ constexpr wchar_t preferenceKey[] = L"TextureQuality";
 constexpr wchar_t resourceName[] = L"GLOBAL\\UnlimitedTextures.bin";
 constexpr wchar_t supplementResourceName[] = L"GLOBAL\\UnlimitedTextureSupplement.bin";
 constexpr wchar_t xboxResourceName[] = L"GLOBAL\\UnlimitedXboxTextures.bin";
+constexpr wchar_t roadResourceName[] = L"UnlimitedCommunity\\RoadSurfaces.bin";
+constexpr wchar_t materialOcclusionName[] = L"UnlimitedCommunity\\MaterialOcclusion.bin";
 
 struct Header {
     char magic[4];
@@ -47,6 +50,7 @@ struct Mip {
 };
 
 Mip Layout(D3DFORMAT format, unsigned width, unsigned height) {
+    if (format == D3DFMT_L8) return {width, height};
     if (format == D3DFMT_A8R8G8B8 || format == D3DFMT_X8R8G8B8)
         return {width * 4, height};
 
@@ -58,6 +62,7 @@ Mip Layout(D3DFORMAT format, unsigned width, unsigned height) {
 
 struct TexturePack {
     HANDLE file = INVALID_HANDLE_VALUE;
+    HANDLE readAhead = INVALID_HANDLE_VALUE;
     SRWLOCK lock = SRWLOCK_INIT;
     std::array<Entry, 2048> entries{};
     unsigned count = 0;
@@ -65,7 +70,33 @@ struct TexturePack {
 
 TexturePack remaster;
 TexturePack supplement;
+TexturePack roadSurfaces;
 TexturePack console;
+TexturePack materialOcclusion;
+struct MaterialPair {
+    std::uint32_t diffuse, normal, mask;
+};
+static_assert(sizeof(MaterialPair) == 12);
+std::array<MaterialPair, 4096> materialPairs{};
+std::array<std::uint32_t, materialPairs.size()> materialNormals{};
+unsigned materialPairCount{};
+
+const MaterialPair* MaterialPairBegin(std::uint32_t diffuse) {
+    const auto* begin = materialPairs.data();
+    const auto* end = begin + materialPairCount;
+    const auto* pair = std::lower_bound(begin, end, diffuse,
+        [](const MaterialPair& candidate, std::uint32_t key) { return candidate.diffuse < key; });
+    return pair != end && pair->diffuse == diffuse ? pair : nullptr;
+}
+
+std::uint32_t MaterialPairMask(std::uint32_t diffuse, std::uint32_t normal) {
+    if (auto* pair = MaterialPairBegin(diffuse))
+        for (const auto* end = materialPairs.data() + materialPairCount;
+             pair != end && pair->diffuse == diffuse && pair->normal <= normal; ++pair)
+            if (pair->normal == normal) return pair->mask;
+    return 0;
+}
+
 Quality preference = Quality::Original;
 Quality startup = Quality::Original;
 bool installed = false;
@@ -103,6 +134,30 @@ bool Valid(const Entry& entry, unsigned firstPixel, unsigned fileBytes) {
     return bytes == entry.bytes;
 }
 
+bool ReadMaterialPairs(HANDLE file, const Entry* entries, unsigned count, unsigned& firstPixel, unsigned bytes) {
+    unsigned pairs = 0;
+    if (firstPixel > bytes || bytes - firstPixel < sizeof(pairs) ||
+        !ReadExact(file, &pairs, sizeof(pairs)) || !pairs || pairs > materialPairs.size() ||
+        pairs * sizeof(MaterialPair) > bytes - firstPixel - sizeof(pairs) ||
+        !ReadExact(file, materialPairs.data(), pairs * sizeof(MaterialPair))) return false;
+    firstPixel += sizeof(pairs) + pairs * sizeof(MaterialPair);
+    MaterialPair previous{};
+    for (unsigned i = 0; i < pairs; ++i) {
+        const auto& pair = materialPairs[i];
+        if (!pair.diffuse || !pair.normal || pair.diffuse < previous.diffuse ||
+            (pair.diffuse == previous.diffuse && pair.normal <= previous.normal)) return false;
+        // A pack only enables paired lookup when all mapped masks exist.
+        const auto* mask = std::lower_bound(entries, entries + count, pair.mask,
+            [](const Entry& entry, std::uint32_t key) { return entry.hash < key; });
+        if (mask == entries + count || mask->hash != pair.mask || mask->format != D3DFMT_L8) return false;
+        materialNormals[i] = pair.normal;
+        previous = pair;
+    }
+    std::sort(materialNormals.begin(), materialNormals.begin() + pairs);
+    materialPairCount = pairs;
+    return true;
+}
+
 template<std::size_t N>
 void OpenPack(TexturePack& pack, const wchar_t* settings, const wchar_t (&name)[N]) {
     if (!settings[0] || pack.file != INVALID_HANDLE_VALUE) return;
@@ -118,27 +173,37 @@ void OpenPack(TexturePack& pack, const wchar_t* settings, const wchar_t (&name)[
     LARGE_INTEGER length{};
     Header header{};
     if (GetFileSizeEx(file, &length) && ReadExact(file, &header, sizeof(header)) &&
-        std::memcmp(header.magic, "ULTX", sizeof(header.magic)) == 0 && header.version == 1 &&
+        std::memcmp(header.magic, "ULTX", sizeof(header.magic)) == 0 &&
+        (header.version == 1 || (&pack == &materialOcclusion && header.version == 2)) &&
         header.count && header.count <= pack.entries.size() && length.QuadPart == header.bytes &&
         ReadExact(file, pack.entries.data(), header.count * sizeof(Entry))) {
-        const unsigned firstPixel = sizeof(header) + header.count * sizeof(Entry);
+        unsigned firstPixel = sizeof(header) + header.count * sizeof(Entry);
         unsigned previous = 0;
+        bool valid = firstPixel <= header.bytes;
         for (unsigned i = 0; i < header.count; ++i) {
-            if (pack.entries[i].hash <= previous || !Valid(pack.entries[i], firstPixel, header.bytes)) break;
-            previous = pack.entries[i].hash;
-            if (i + 1 == header.count) {
-                pack.count = header.count;
-                pack.file = file;
-                return;
+            if (pack.entries[i].hash <= previous) {
+                valid = false;
+                break;
             }
+            previous = pack.entries[i].hash;
+        }
+        valid = valid && (header.version == 1 ||
+            ReadMaterialPairs(file, pack.entries.data(), header.count, firstPixel, header.bytes));
+        if (valid && std::all_of(pack.entries.begin(), pack.entries.begin() + header.count,
+                [&](const Entry& entry) { return Valid(entry, firstPixel, header.bytes); })) {
+            pack.count = header.count;
+            pack.file = file;
+            return;
         }
     }
+    if (&pack == &materialOcclusion) materialPairCount = 0;
     CloseHandle(file);
 }
 
 void Open(const wchar_t* settings) {
     OpenPack(remaster, settings, resourceName);
     OpenPack(supplement, settings, supplementResourceName);
+    OpenPack(roadSurfaces, settings, roadResourceName);
 }
 
 void OpenXbox(const wchar_t* settings) {
@@ -326,9 +391,21 @@ const Entry* Find(const Entry* table, unsigned count, std::uint32_t hash) {
     return found != end && found->hash == hash ? found : nullptr;
 }
 
+constexpr GUID materialOcclusionKey{0xae907a2c, 0xcc3d, 0x4473, {0x8d,0x42,0xa1,0x3c,0x8f,0xc1,0x70,0x29}};
+
+void TagMaterial(IDirect3DTexture9* texture, std::uint32_t hash) {
+    if (!materialOcclusion.count) return;
+    if (Find(materialOcclusion.entries.data(), materialOcclusion.count, hash) || MaterialPairBegin(hash) ||
+        std::binary_search(materialNormals.begin(), materialNormals.begin() + materialPairCount, hash))
+        texture->SetPrivateData(materialOcclusionKey, &hash, sizeof(hash), 0);
+    else
+        texture->FreePrivateData(materialOcclusionKey);
+}
+
 IDirect3DTexture9* CreateOverride(IDirect3DDevice9* device, const D3DSURFACE_DESC& native,
                                   const Entry* found, unsigned edgeLimit, TexturePack* pack,
-                                  const std::uint8_t* memory = nullptr) {
+                                  const std::uint8_t* memory = nullptr,
+                                  const unlimited_streaming::ArchiveRead* staged = nullptr) {
     const auto hash = found->hash;
     D3DCAPS9 caps{};
     if (FAILED(device->GetDeviceCaps(&caps))) return nullptr;
@@ -339,22 +416,26 @@ IDirect3DTexture9* CreateOverride(IDirect3DDevice9* device, const D3DSURFACE_DES
     for (unsigned levels = found->levels; levels; --levels) {
         if (levels != found->levels && std::max(width, height) < std::min(edgeLimit, nativeEdge)) break;
         if (width <= std::min<unsigned>(caps.MaxTextureWidth, edgeLimit) &&
-            height <= std::min<unsigned>(caps.MaxTextureHeight, edgeLimit)) {
+            height <= std::min<unsigned>(caps.MaxTextureHeight, edgeLimit) &&
+            (!staged || offset >= staged->Offset())) {
+            const auto* pixels = staged ? staged->Data() : memory;
+            const auto pixelOffset = staged ? offset - staged->Offset() : offset;
             if (auto* charge = Reserve(bytes)) {
                 IDirect3DTexture9* texture = nullptr;
                 const auto result = device->CreateTexture(width, height, levels, 0, format,
                                                            native.Pool, &texture, nullptr);
                 if (SUCCEEDED(result) && texture &&
                     SUCCEEDED(texture->SetPrivateData(allocationKey, charge, sizeof(IUnknown*), D3DSPD_IUNKNOWN)) &&
-                    Fill(texture, offset, format, width, height, levels, pack, memory)) {
+                    Fill(texture, pixelOffset, format, width, height, levels, pack, pixels)) {
                     charge->Release();
-                    if (logPath[0] && (memory || InterlockedIncrement(pack == &console ? &consoleTraceCount : &traceCount) <= 24 ||
-                                       std::max(width, height) > 4096)) {
+                    if (pack != &materialOcclusion) TagMaterial(texture, hash);
+                    if (logPath[0] && InterlockedIncrement(pack == &console ? &consoleTraceCount : &traceCount) <= 24) {
                         if (LogFile log; log.file)
                             std::fprintf(log.file, "Texture %08x: GPU=%ux%u mips=%u profile=%u bytes=%u%s\n",
                                          hash, width, height, levels, static_cast<unsigned>(startup), bytes,
                                          memory ? " Xbox 360 4.2" : pack == &console ? " Xbox 360 pack" :
-                                         pack == &supplement ? " texture supplement" : "");
+                                         pack == &supplement ? " texture supplement" : pack == &roadSurfaces ? " road surface" :
+                                         staged ? " read ahead" : "");
                     }
                     return texture;
                 }
@@ -427,6 +508,8 @@ std::array<Demand*, 1024> residents{};
 unsigned pendingStart = 0;
 unsigned pendingCount = 0;
 unsigned residentCount = 0;
+Demand* readingDemand{};
+auto& demandRead = *new unlimited_streaming::ArchiveRead;
 
 IDirect3DTexture9* FindDemandImage(IDirect3DBaseTexture9* texture) {
     if (!demandActive || !texture) return nullptr;
@@ -526,7 +609,7 @@ HRESULT WINAPI CreateWorldEffect(IDirect3DDevice9* device, const void* data, UIN
 }
 
 bool InstallEffectDemandHook() {
-    if (!console.count && ((!remaster.count && !supplement.count) || edges[QualityIndex(startup)] < 2048))
+    if (!console.count && ((!remaster.count && !supplement.count) || edges[QualityIndex(startup)] < 1024))
         return false;
     const auto module = GetModuleHandleW(L"d3dx9_26.dll");
     if (!module) return false;
@@ -573,8 +656,52 @@ Demand* PopDemand() {
     return demand;
 }
 
-void ServiceDemand(IDirect3DDevice9* device) {
-    if (!demandActive || device != trackedDevice) return;
+void FinishDemand(Demand* demand, IDirect3DTexture9* image, DWORD now, bool retry) {
+    AcquireSRWLockExclusive(&demandLock);
+    demand->queued = false;
+    if (image && residentCount < residents.size()) {
+        demand->image = image;
+        residents[residentCount++] = demand;
+        ReleaseSRWLockExclusive(&demandLock);
+        return;
+    }
+    if (retry) demand->retryAt = now + 2000;
+    ReleaseSRWLockExclusive(&demandLock);
+    if (image) image->Release();
+    demand->Release();
+}
+
+bool PrepareDemandRead(const Demand& demand, IDirect3DDevice9* device) {
+    D3DCAPS9 caps{};
+    if (FAILED(device->GetDeviceCaps(&caps))) return false;
+    const auto& asset = *demand.entry;
+    unsigned width = asset.width, height = asset.height;
+    unsigned offset = asset.offset, bytes = asset.bytes;
+    const unsigned minimum = std::min(demand.edge, std::max(demand.native.Width, demand.native.Height));
+    constexpr unsigned maxRead = 64 * 1024 * 1024;
+    for (unsigned levels = asset.levels; levels; --levels) {
+        if (levels != asset.levels && std::max(width, height) < minimum) break;
+        const auto used = static_cast<unsigned>(InterlockedCompareExchange(&allocated, 0, 0));
+        if (width <= std::min<unsigned>(caps.MaxTextureWidth, demand.edge) &&
+            height <= std::min<unsigned>(caps.MaxTextureHeight, demand.edge) &&
+            bytes <= maxRead && used + static_cast<std::uint64_t>(bytes) <= TextureMemoryLimit(bytes)) {
+            auto& file = demand.pack->readAhead;
+            if (file == INVALID_HANDLE_VALUE)
+                file = ReOpenFile(demand.pack->file, GENERIC_READ, FILE_SHARE_READ,
+                                  FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS);
+            return demandRead.Start(file, offset, bytes);
+        }
+        const auto stride = Layout(static_cast<D3DFORMAT>(asset.format), width, height).Bytes();
+        bytes -= stride;
+        offset += stride;
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    return false;
+}
+
+bool ServiceDemand(IDirect3DDevice9* device, bool allowUpload = true) {
+    if (!demandActive || device != trackedDevice) return false;
     const DWORD now = GetTickCount();
     static DWORD lastTrim = 0;
     if (now - lastTrim >= 500) {
@@ -582,31 +709,49 @@ void ServiceDemand(IDirect3DDevice9* device) {
         lastTrim = now;
     }
 
-    // Limit work to one promotion per presented frame. Stale requests are
-    // skipped so textures currently visible do not wait behind earlier views.
+    bool uploaded = false;
+    if (readingDemand) {
+        const auto status = demandRead.Poll();
+        const bool current = readingDemand->HasNativeOwner() && now - readingDemand->lastUse < residentTime;
+        if (status == unlimited_streaming::ReadResult::Pending ||
+            (status == unlimited_streaming::ReadResult::Complete && current && !allowUpload)) return false;
+        auto* demand = readingDemand;
+        readingDemand = nullptr;
+        uploaded = current && status == unlimited_streaming::ReadResult::Complete;
+        auto* image = uploaded ? CreateOverride(device, demand->native, demand->entry, demand->edge,
+                                                 demand->pack, nullptr, &demandRead) : nullptr;
+        demandRead.Cancel();
+        FinishDemand(demand, image, now, current);
+    }
+
+    // Pipeline one archive read after the last upload. The game continues to
+    // bind the original mip chain until the complete replacement is resident.
     for (unsigned i = 0; i < 8; ++i) {
         auto* demand = PopDemand();
-        if (!demand) return;
+        if (!demand) break;
         const bool current = demand->HasNativeOwner() && now - demand->lastUse < residentTime;
-        auto* image = current ? CreateOverride(device, demand->native, demand->entry, demand->edge, demand->pack) : nullptr;
-        AcquireSRWLockExclusive(&demandLock);
-        demand->queued = false;
-        if (image && residentCount < residents.size()) {
-            demand->image = image;
-            residents[residentCount++] = demand; // Take ownership of the pending reference.
-            ReleaseSRWLockExclusive(&demandLock);
-            return;
+        if (current && PrepareDemandRead(*demand, device)) {
+            readingDemand = demand;
+            break;
         }
-        if (current) demand->retryAt = now + 2000;
-        ReleaseSRWLockExclusive(&demandLock);
-        if (image) image->Release();
-        demand->Release();
-        if (current) return;
+        FinishDemand(demand, nullptr, now, current);
+        if (current) break;
     }
+    return uploaded;
 }
 
 void ClearDemand() {
     demandActive = false;
+    demandRead.Cancel();
+    if (readingDemand) {
+        FinishDemand(readingDemand, nullptr, 0, false);
+        readingDemand = nullptr;
+    }
+    for (auto* pack : {&remaster, &supplement, &console, &roadSurfaces}) {
+        if (pack->readAhead == INVALID_HANDLE_VALUE) continue;
+        CloseHandle(pack->readAhead);
+        pack->readAhead = INVALID_HANDLE_VALUE;
+    }
     TrimDemand(GetTickCount(), true);
     while (auto* demand = PopDemand()) {
         AcquireSRWLockExclusive(&demandLock);
@@ -618,6 +763,7 @@ void ClearDemand() {
 
 bool Upload(IDirect3DDevice9* device, IDirect3DTexture9** destination, std::uint32_t hash) {
     if (!device || !*destination) return false;
+    TagMaterial(*destination, hash);
     auto* pack = &remaster;
     const auto qualityEdge = edges[QualityIndex(startup)];
     constexpr unsigned glossyWindow = 0x0bddf918, golfSandOpacity = 0xd97a7da0;
@@ -626,6 +772,12 @@ bool Upload(IDirect3DDevice9* device, IDirect3DTexture9** destination, std::uint
     const auto* found = embedded && !worldBinding ? embedded :
         (qualityEdge ? Find(remaster.entries.data(), remaster.count, hash) : nullptr);
     if (!found) found = embedded;
+    if (qualityEdge) {
+        if (const auto* road = Find(roadSurfaces.entries.data(),roadSurfaces.count,hash)) {
+            pack=&roadSurfaces;
+            found=road;
+        }
+    }
     const auto* memory = found && found == embedded ? xboxImage : nullptr;
     if (!found && qualityEdge) {
         found = Find(supplement.entries.data(), supplement.count, hash);
@@ -640,7 +792,7 @@ bool Upload(IDirect3DDevice9* device, IDirect3DTexture9** destination, std::uint
     if (FAILED((*destination)->GetLevelDesc(0, &native))) return false;
     const auto edgeLimit = memory && !worldBinding ? 128u : (pack == &console || memory) ?
         std::min(qualityEdge ? qualityEdge : 1024u, 2048u) : qualityEdge;
-    if (!memory && demandActive && (pack == &console || edgeLimit >= 2048) &&
+    if (!memory && demandActive && (pack == &console || edgeLimit >= 1024) &&
         found->bytes > eagerBytes && native.Pool == D3DPOOL_MANAGED) {
         auto* demand = new (std::nothrow) Demand(found, native, edgeLimit, pack);
         if (demand) {

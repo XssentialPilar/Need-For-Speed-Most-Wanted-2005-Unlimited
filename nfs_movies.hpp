@@ -30,6 +30,9 @@ std::mutex movieRequestMutex;
 HevcRequest nextHevcMovie;
 bool nextHevcPending = false;
 unsigned hevcDraws = 0;
+bool worldMovieMaterial = false;
+unsigned hevcNativeDraws = 0;
+UINT64 hevcEpoch = 0, hevcCopiesAtStart = 0;
 double hevcOpenMs = 0.0;
 thread_local float movieUvScaleU = 1.0f, movieUvScaleV = 1.0f;
 std::unique_ptr<movie_hevc::DecoderApi> hevcApi;
@@ -69,8 +72,10 @@ void PrepareGameHevc() {
 void CloseGameHevc() {
     if (hevcMovie) {
         if (LogFile log; log.file) std::fprintf(log.file,
-            "Movie: HEVC released (%u decoded, %u updated, %u drawn, opened in %.1f ms)\n",
-            hevcMovie->DecodedFrames(), hevcMovie->PresentedFrames(), hevcDraws, hevcOpenMs);
+            "Movie: HEVC released (%u decoded, %u updated, %u drawn, %u GPU draws, %llu GPU copies, opened in %.1f ms)\n",
+            hevcMovie->DecodedFrames(), hevcMovie->PresentedFrames(), hevcDraws, hevcNativeDraws,
+            nativeMoviePass.GpuCopyCount()>=hevcCopiesAtStart?nativeMoviePass.GpuCopyCount()-hevcCopiesAtStart:0,
+            hevcOpenMs);
     }
     hevcMovie.reset();
     currentHevcMovie = {};
@@ -101,6 +106,9 @@ void StartGameHevcClock() {
     CloseGameHevc();
     currentHevcMovie = std::move(request);
     hevcDraws = 0;
+    hevcNativeDraws = 0;
+    ++hevcEpoch;
+    hevcCopiesAtStart = nativeMoviePass.GpuCopyCount();
     hevcOpenMs = 0.0;
     hevcStart = MovieClock::now();
 }
@@ -132,7 +140,7 @@ void StepGameHevc(IDirect3DDevice9* device) {
 
 bool DrawGameHevc(IDirect3DDevice9* device, IDirect3DTexture9* legacy, D3DPRIMITIVETYPE type,
                   UINT count, const void* vertices, UINT stride, float uScale, float vScale,
-                  HRESULT& result) {
+                  HRESULT& result, unsigned& drawnApi) {
     if (!hevcMovie || !hevcMovie->Texture() || !legacy || !vertices ||
         type != D3DPT_TRIANGLEFAN || count != 2 || stride != sizeof(scene_movie::Vertex)) return false;
     movie_pass::Com<IDirect3DBaseTexture9> previous;
@@ -144,6 +152,23 @@ bool DrawGameHevc(IDirect3DDevice9* device, IDirect3DTexture9* legacy, D3DPRIMIT
         vertex.uv[0] *= uScale;
         // The retail quad samples bottom-up VP6 rows. DXVA2 supplies top-down rows.
         vertex.uv[1] = 1.0f - vertex.uv[1] * vScale;
+    }
+    if (nativePassesActive) {
+        const auto version = (hevcEpoch << 32) | hevcMovie->PresentedFrames();
+        if (nativeMoviePass.DrawGpuTexture(device,legacy,hevcMovie->Texture(),quad.data(),version)) {
+            drawnApi = nativePassesAtStartup;
+            result = D3D_OK;
+            ++hevcDraws;
+            if (++hevcNativeDraws == 1)
+                if (LogFile log; log.file) std::fprintf(log.file,"Movie: HEVC frame drawn from GPU texture film_api=%u\n",drawnApi);
+            return true;
+        }
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            if (LogFile log; log.file) std::fprintf(log.file,"Movie: HEVC film_api=%u deferred (HRESULT=%08lx, %s)\n",
+                nativePassesAtStartup,static_cast<unsigned long>(nativeMoviePass.LastError()),nativeMoviePass.LastErrorText());
+        }
     }
     result = device->SetTexture(0, hevcMovie->Texture());
     if (SUCCEEDED(result)) {
@@ -174,7 +199,23 @@ void ExpireGameHevc() {}
 void __fastcall RenderMovieObjects(void* object, void*) {
     const bool previous = drawingFullscreenMovie;
     drawingFullscreenMovie = object && object == nativeFullscreenMovieObject;
-    GameFunction<void (__thiscall*)(void*)>(0x182c70)(object);
+    const auto submit = GameFunction<void (__thiscall*)(void*)>(0x182c70);
+#ifdef UNLIMITED_HEVC
+    if (drawingFullscreenMovie && worldMovieMaterial && hevcMovie && hevcMovie->Texture()) {
+        // World360 submits its own FE primitives. Its movie material reads the
+        // engine texture here, after the quad has been built and before subtitles.
+        auto& texture = GameValue<IDirect3DTexture9*>(movieTextureRva);
+        auto* original = std::exchange(texture, hevcMovie->Texture());
+        drawingFullscreenMovie = false; // The submitted quad already has HEVC UVs.
+        submit(object);
+        texture = original;
+        if (++hevcDraws == 1)
+            if (LogFile log; log.file) std::fputs("Movie: HEVC frame submitted by World360 movie material\n", log.file);
+    } else
+#endif
+    {
+        submit(object);
+    }
     drawingFullscreenMovie = previous;
     nativeFullscreenMovieObject = nullptr;
 }
@@ -185,9 +226,10 @@ HRESULT WINAPI DrawMovieFan(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UIN
         auto* texture = GameValue<IDirect3DTexture9*>(movieTextureRva);
 #ifdef UNLIMITED_HEVC
         HRESULT hevcResult{};
+        unsigned hevcApiUsed=9;
         if (DrawGameHevc(device, texture, type, count, vertices, stride,
-                         movieUvScaleU, movieUvScaleV, hevcResult)) {
-            lastMovieApi.store(9);
+                         movieUvScaleU, movieUvScaleV, hevcResult, hevcApiUsed)) {
+            lastMovieApi.store(hevcApiUsed);
             return hevcResult;
         }
 #endif
@@ -292,6 +334,14 @@ void __fastcall DrawMovieQuad(const std::uint8_t* object, void*, float x0, float
         const bool flip = v0 > v1;
         v0 = flip ? vEnd : 0.0f;
         v1 = flip ? 0.0f : vEnd;
+#ifdef UNLIMITED_HEVC
+        if (fullScreen && worldMovieMaterial && hevcMovie && hevcMovie->Texture()) {
+            u0 = 0.0f;
+            u1 = 1.0f;
+            v0 = flip ? 0.0f : 1.0f;
+            v1 = 1.0f - v0;
+        }
+#endif
 
         if (fullScreen) {
             if (nativeMovieInstalled) nativeFullscreenMovieObject = object;
@@ -565,6 +615,9 @@ bool InstallMoviePresentation(std::uintptr_t worldRenderer) {
         return false;
     }
     nativeMovieInstalled = InstallNativeMoviePass();
+#ifdef UNLIMITED_HEVC
+    worldMovieMaterial = worldRenderer != 0 && nativeMovieInstalled;
+#endif
     if (!InstallMovieReplacement()) {
         if (LogFile log; log.file) std::fprintf(log.file, "Movie: replacement file hook unavailable\n");
     }

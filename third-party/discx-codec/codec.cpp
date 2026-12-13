@@ -66,7 +66,26 @@ static void ReadTag(const Stream& stream, const wchar_t* sidecar, const char* na
     for (auto* c = text; *c; ++c) if (*c < 32) *c = L' ';
 }
 
-static Stream* OpenStream(const wchar_t* path, Metadata* metadata, bool scanOnly, int mixerRate) {
+static unsigned TrackNumber(const wchar_t* text) {
+    while (*text == L' ' || *text == L'\t') ++text;
+    unsigned number = 0;
+    while (*text >= L'0' && *text <= L'9') {
+        number = number * 10 + static_cast<unsigned>(*text++ - L'0');
+        if (number > 99999) return 0;
+    }
+    while (*text == L' ' || *text == L'\t') ++text;
+    if (*text == L'/') {
+        ++text;
+        while (*text == L' ' || *text == L'\t') ++text;
+        if (*text < L'0' || *text > L'9') return 0;
+        while (*text >= L'0' && *text <= L'9') ++text;
+        while (*text == L' ' || *text == L'\t') ++text;
+    }
+    return *text ? 0 : number;
+}
+
+static Stream* OpenStream(const wchar_t* path, Metadata* metadata, bool scanOnly, int mixerRate,
+                          TrackPosition* position = nullptr) {
     if (!path || !metadata) return nullptr;
     try {
         auto url = Utf8(path);
@@ -121,6 +140,14 @@ static Stream* OpenStream(const wchar_t* path, Metadata* metadata, bool scanOnly
         if (!metadata->artist[0]) ReadTag(*stream, tags, "album_artist", L"AlbumArtist", metadata->artist);
         ReadTag(*stream, tags, "album", L"Album", metadata->album);
         ReadTag(*stream, tags, "composer", L"Composer", metadata->composer);
+        if (position) {
+            wchar_t track[256]{}, disc[256]{};
+            ReadTag(*stream, nullptr, "tracknumber", L"Track", track);
+            ReadTag(*stream, nullptr, "discnumber", L"Disc", disc);
+            ReadTag(*stream, tags, "track", L"Track", track);
+            ReadTag(*stream, tags, "disc", L"Disc", disc);
+            *position = {TrackNumber(track), TrackNumber(disc)};
+        }
         if (scanOnly) return stream.release();
         stream->outputRate = mixerRate ? mixerRate : rate;
 
@@ -142,6 +169,11 @@ static Stream* OpenStream(const wchar_t* path, Metadata* metadata, bool scanOnly
 
 extern "C" __declspec(dllexport) Stream* __cdecl DiscCX_Open(const wchar_t* path, Metadata* metadata, bool scanOnly) {
     return OpenStream(path, metadata, scanOnly, 0);
+}
+
+extern "C" __declspec(dllexport) Stream* __cdecl DiscCX_OpenTagged(const wchar_t* path, Metadata* metadata,
+                                                                   TrackPosition* position) {
+    return OpenStream(path, metadata, true, 0, position);
 }
 
 extern "C" __declspec(dllexport) Stream* __cdecl DiscCX_OpenForMixer(const wchar_t* path, Metadata* metadata, int rate) {

@@ -10,7 +10,9 @@ const
   ReplaceAndFlush = 9;
 
 var
+#ifndef EmbeddedNtscMovies
   AssetPage: TWizardPage;
+#endif
   AssetEdits: array[0..1] of TNewEdit;
   Assets: array of TAsset;
   AssetImportError: Boolean;

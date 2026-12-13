@@ -287,8 +287,11 @@ public:
         return result;
     }
     HRESULT STDMETHODCALLTYPE GetCurrentPosition(LPDWORD play, LPDWORD write) noexcept override {
-        const auto result = target_->GetCurrentPosition(play, write);
+        auto result = target_->GetCurrentPosition(play, write);
+        if (result == DSERR_BUFFERLOST && SUCCEEDED(Restore()))
+            result = target_->GetCurrentPosition(play, write);
         if (SUCCEEDED(result)) {
+            ResumeForeground(false);
             if (play) *play = VirtualOffset(*play);
             if (write) *write = VirtualOffset(*write);
         }
@@ -321,9 +324,12 @@ public:
         if (flags & DSBLOCK_ENTIREBUFFER) bytes = virtualBytes_;
         if (offset >= virtualBytes_ || offset % sourceStride || !bytes ||
             bytes > virtualBytes_ || bytes % sourceStride) return DSERR_INVALIDPARAM;
-        const auto result = target_->Lock(OutputOffset(offset), OutputOffset(bytes),
-                                           &firstTarget_, &firstOutputBytes_,
-                                           &secondTarget_, &secondOutputBytes_, flags);
+        const auto lock = [&] {
+            return target_->Lock(OutputOffset(offset), OutputOffset(bytes),
+                &firstTarget_, &firstOutputBytes_, &secondTarget_, &secondOutputBytes_, flags);
+        };
+        auto result = lock();
+        if (result == DSERR_BUFFERLOST && SUCCEEDED(Restore())) result = lock();
         if (FAILED(result)) return result;
         if (firstOutputBytes_ % outputStride || secondOutputBytes_ % outputStride ||
             firstOutputBytes_ > OutputOffset(virtualBytes_) ||
@@ -342,7 +348,15 @@ public:
         return DS_OK;
     }
     HRESULT STDMETHODCALLTYPE Play(DWORD reserved, DWORD priority, DWORD flags) noexcept override {
-        return target_->Play(reserved, priority, flags);
+        auto result = target_->Play(reserved, priority, flags);
+        if (result == DSERR_BUFFERLOST && SUCCEEDED(Restore()))
+            result = target_->Play(reserved, priority, flags);
+        if (SUCCEEDED(result)) {
+            playFlags_ = flags;
+            resumeAfterRestore_ = false;
+            playing_ = true;
+        }
+        return result;
     }
     HRESULT STDMETHODCALLTYPE SetCurrentPosition(DWORD bytes) noexcept override {
         if (bytes % sourceStride) return DSERR_INVALIDPARAM;
@@ -354,27 +368,63 @@ public:
     HRESULT STDMETHODCALLTYPE SetVolume(LONG volume) noexcept override { return target_->SetVolume(volume); }
     HRESULT STDMETHODCALLTYPE SetPan(LONG pan) noexcept override { return target_->SetPan(pan); }
     HRESULT STDMETHODCALLTYPE SetFrequency(DWORD frequency) noexcept override { return target_->SetFrequency(frequency); }
-    HRESULT STDMETHODCALLTYPE Stop() noexcept override { return target_->Stop(); }
+    HRESULT STDMETHODCALLTYPE Stop() noexcept override {
+        const auto result = target_->Stop();
+        if (SUCCEEDED(result) && unlimited_discx::OutputActive())
+            playing_ = resumeAfterRestore_ = false;
+        return result;
+    }
     HRESULT STDMETHODCALLTYPE Unlock(LPVOID first, DWORD firstBytes, LPVOID second, DWORD secondBytes) noexcept override {
         if (!locked_ || first != pcm_ || firstBytes != VirtualOffset(firstOutputBytes_) ||
             secondBytes != VirtualOffset(secondOutputBytes_) ||
             (secondBytes && second != pcm_ + firstBytes / sizeof(std::int16_t))) return DSERR_INVALIDPARAM;
-        // Both DirectSound regions share one contiguous staging buffer.
-        unlimited_discx::MixNative(pcm_, (firstBytes + secondBytes) / sourceStride, sourceChannels_, rate_);
-        tone_.Convert(pcm_, static_cast<std::int16_t*>(firstTarget_), firstBytes / sourceStride, sourceChannels_, channels_);
-        if (secondBytes) {
-            tone_.Convert(static_cast<std::int16_t*>(second), static_cast<std::int16_t*>(secondTarget_),
-                          secondBytes / sourceStride, sourceChannels_, channels_);
+        const bool active = unlimited_discx::OutputActive();
+        // Keep the device ring alive across foreground changes. Write silence
+        // to the native ring while inactive and leave the DISCX queue in place.
+        if (active) {
+            unlimited_discx::MixNative(pcm_, (firstBytes + secondBytes) / sourceStride, sourceChannels_, rate_);
+            tone_.Convert(pcm_, static_cast<std::int16_t*>(firstTarget_), firstBytes / sourceStride, sourceChannels_, channels_);
+            if (secondBytes)
+                tone_.Convert(static_cast<std::int16_t*>(second), static_cast<std::int16_t*>(secondTarget_),
+                              secondBytes / sourceStride, sourceChannels_, channels_);
+        } else {
+            if (firstOutputBytes_) std::memset(firstTarget_, 0, firstOutputBytes_);
+            if (secondOutputBytes_) std::memset(secondTarget_, 0, secondOutputBytes_);
         }
         locked_ = false;
-        return target_->Unlock(firstTarget_, firstOutputBytes_, secondTarget_, secondOutputBytes_);
+        const auto result = target_->Unlock(firstTarget_, firstOutputBytes_, secondTarget_, secondOutputBytes_);
+        if (SUCCEEDED(result) && active) ResumeForeground(true);
+        return result;
     }
     HRESULT STDMETHODCALLTYPE Restore() noexcept override {
+        if (locked_) return DSERR_INVALIDCALL;
+        const auto result = target_->Restore();
+        if (FAILED(result)) return result;
         tone_.Reset();
-        return target_->Restore();
+        resumeAfterRestore_ = playing_;
+        return result;
     }
 
 private:
+    void ResumeForeground(bool filledAfterRestore) noexcept {
+        if (!playing_ || !unlimited_discx::OutputActive()) return;
+        const auto activation = unlimited_discx::OutputActivation();
+        if (activation != lastActivation_) {
+            lastActivation_ = activation;
+            DWORD status = 0;
+            const bool running = SUCCEEDED(target_->GetStatus(&status)) && (status & DSBSTATUS_PLAYING);
+            if (!running && !resumeAfterRestore_) {
+                const auto result = target_->Play(0, 0, playFlags_);
+                if (result == DSERR_BUFFERLOST) Restore();
+                else if (FAILED(result)) resumeAfterRestore_ = true;
+            }
+            if (LogFile log; log.file)
+                std::fprintf(log.file, "Audio return: output=%u ring_playing=%u\n", channels_, unsigned(running));
+        }
+        if (filledAfterRestore && resumeAfterRestore_ && SUCCEEDED(target_->Play(0, 0, playFlags_)))
+            resumeAfterRestore_ = false;
+    }
+
     DWORD VirtualOffset(DWORD bytes) const { return bytes / outputStride * sourceStride; }
     DWORD OutputOffset(DWORD bytes) const { return bytes / sourceStride * outputStride; }
     ~PlaybackBuffer() {
@@ -391,7 +441,9 @@ private:
     PlaybackTone tone_;
     std::int16_t* const pcm_;
     LONG references_ = 1;
-    bool locked_ = false;
+    bool locked_ = false, playing_ = false, resumeAfterRestore_ = false;
+    DWORD playFlags_ = 0;
+    std::uint32_t lastActivation_ = 0;
     void* firstTarget_ = nullptr;
     void* secondTarget_ = nullptr;
     DWORD firstOutputBytes_ = 0;
@@ -444,7 +496,7 @@ HRESULT __cdecl CreatePlaybackBuffer(int channels, int rate) {
         auto* outputFormat = encode ? &stereo : &format.Format;
         DSBUFFERDESC desc{};
         desc.dwSize = sizeof(desc);
-        desc.dwFlags = DSBCAPS_LOCSOFTWARE | DSBCAPS_GETCURRENTPOSITION2;
+        desc.dwFlags = DSBCAPS_LOCSOFTWARE | DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_GLOBALFOCUS;
         desc.dwBufferBytes = (ringBytes / inputStride) * outputFormat->nBlockAlign;
         desc.lpwfxFormat = outputFormat;
         IDirectSoundBuffer* expanded = nullptr;
@@ -617,6 +669,18 @@ void __fastcall ChangeMusicSource(std::uint8_t* option, void*, const char* packa
     DrawMusicSource(option);
 }
 
+void __fastcall DrawStartupPlayer(std::uint8_t* option) {
+    SetOptionText(option, LocalTitles(GameValue<int>(0x4f41c0)).startupMusic,
+                  unlimited_discx::UsesDiscxAtStartup() ? "DISCX" : "EA TRAX");
+}
+
+void __fastcall ChangeStartupPlayer(std::uint8_t* option, void*, const char*, std::int32_t message) {
+    if (!VideoOptionDirection(message) ||
+        !unlimited_discx::SetDiscxAtStartup(!unlimited_discx::UsesDiscxAtStartup())) return;
+    option[0x2a] = 1;
+    DrawStartupPlayer(option);
+}
+
 void __fastcall SetupAudio(std::uint8_t* screen, void*) {
     using Setup = void (__thiscall*)(std::uint8_t*);
     GameFunction<Setup>(0x129310)(screen);
@@ -655,7 +719,7 @@ void __fastcall SetupAudio(std::uint8_t* screen, void*) {
 
     // The stock pause screen omits its speaker row. Reuse its authored
     // toggle bindings for the output row and the Stereo-only sub-option.
-    static std::array<void*, 15> outputTable{}, matrixTable{};
+    static std::array<void*, 15> outputTable{}, matrixTable{}, startupPlayerTable{};
     if (!hasOutput) {
         auto* output = AddUnlimitedVideoOption(screen, outputTable,
             &ChangeOutput, &DrawOutput);
@@ -663,6 +727,7 @@ void __fastcall SetupAudio(std::uint8_t* screen, void*) {
     }
     if (hasOutput && preference == Output::Stereo)
         AddUnlimitedVideoOption(screen, matrixTable, &ChangeUnlimitedMatrix, &DrawUnlimitedMatrix);
+    AddUnlimitedVideoOption(screen, startupPlayerTable, &ChangeStartupPlayer, &DrawStartupPlayer);
 }
 
 } // namespace unlimited_audio
@@ -686,12 +751,6 @@ bool InstallSurroundAudio() {
         if (GameValue<std::uint8_t>(h.address) != 0xe8 ||
             !MatchGameBytes(h.address + 1, &displacement, sizeof(displacement))) return false;
     }
-    constexpr auto nativeRingFlags = 0x42015f;
-    constexpr DWORD foregroundFlags = DSBCAPS_GETCURRENTPOSITION2;
-    constexpr DWORD originalFlags = foregroundFlags | DSBCAPS_GLOBALFOCUS;
-    if (!MatchGameBytes(nativeRingFlags, &originalFlags, sizeof(originalFlags)) ||
-        !WriteGameBytes(nativeRingFlags, &foregroundFlags, sizeof(foregroundFlags))) return false;
-
     unlimited_settings::UserFile(audioPreferences, L"Audio");
     const unsigned saved = ReadAudioSetting(L"Output");
     preference = startupPreference = saved < outputCount ? static_cast<Output>(saved) : Output::Automatic;
@@ -704,7 +763,6 @@ bool InstallSurroundAudio() {
             const auto& rollback = hooks[i];
             RedirectCall(rollback.address, rollback.replacement - image, image + rollback.original);
         }
-        WriteGameBytes(nativeRingFlags, &originalFlags, sizeof(originalFlags));
         return false;
     }
     if (LogFile log; log.file) {

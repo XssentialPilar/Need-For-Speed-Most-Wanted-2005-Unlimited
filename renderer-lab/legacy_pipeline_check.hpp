@@ -1,5 +1,6 @@
 #pragma once
 #include "legacy_shader_program.hpp"
+#include "material_root12.hpp"
 #include "legacy_shader_dxc.hpp"
 #include <vulkan/vulkan.h>
 #include <spirv_reflect.h>
@@ -14,23 +15,7 @@ class D3D12 {
 public:
     D3D12(IDXGIAdapter1* adapter) {
         Require(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), device.AsVoid()), "D3D12 device");
-        D3D12_DESCRIPTOR_RANGE ranges[6]{};
-        D3D12_ROOT_PARAMETER params[6]{};
-        constexpr D3D12_DESCRIPTOR_RANGE_TYPE classes[] = {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                                                            D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER};
-        for (unsigned i = 0; i < 6; ++i) {
-            auto& r = ranges[i];
-            r.RangeType = classes[i % 3];
-            r.NumDescriptors = 16;
-            params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-            params[i].ShaderVisibility = i < 3 ? D3D12_SHADER_VISIBILITY_VERTEX : D3D12_SHADER_VISIBILITY_PIXEL;
-            params[i].DescriptorTable = {1, &r};
-        }
-        D3D12_ROOT_SIGNATURE_DESC desc{6, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
-        Com<ID3DBlob> blob, errors;
-        Require(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, blob.Put(), errors.Put()), "Serialize material roots");
-        Require(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
-                                            __uuidof(ID3D12RootSignature), root.AsVoid()), "Create D3D12 material roots");
+        native_scene::CreateMaterialRoot12(device.Get(),root);
     }
 
     void Create(const std::string& vertexHlsl, IDxcBlob* vs, IDxcBlob* ps) {

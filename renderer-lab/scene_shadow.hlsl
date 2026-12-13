@@ -14,6 +14,9 @@ Output ShadowVertex(float3 position : POSITION) {
     o.position = float4(dot(p, clipX), dot(p, clipY), dot(p, clipZ), dot(p, clipW));
     o.depth = o.position.zw;
     o.position.xy += o.position.w * pixelShift;
+#ifdef SHADOW_VULKAN
+    o.position.y = -o.position.y;
+#endif
     return o;
 }
 float4 ShadowPixel(Output o) : SV_Target {

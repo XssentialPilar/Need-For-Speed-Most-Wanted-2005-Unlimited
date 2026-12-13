@@ -27,14 +27,16 @@ public:
     }
     ~VkMovieComposite() { target.Drain(); }
     ID3D12Device* Device() const { return target.Device(); }
+    ID3D12CommandQueue* Queue() const { return target.Queue(); }
     ID3D12Fence* Written() const { return written.Get(); }
     ID3D12Fence* Consumed() const { return consumed.Get(); }
 
     template<class Render>
-    bool Draw(scene_hud::Interop* interop,IDirect3DSurface9* surface,const D3DSURFACE_DESC& desc,const State& state,Render render) {
+    bool Draw(scene_hud::Interop* interop,IDirect3DSurface9* surface,const D3DSURFACE_DESC& desc,const State& state,Render render,
+              bool* executed = nullptr) {
         unsigned used{};
         bool drew=target.DrawSurface(interop,surface,desc,[&](unsigned index,ID3D12GraphicsCommandList* cmd,
-                        DXGI_FORMAT format,DXGI_SAMPLE_DESC samples,D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+                        DXGI_FORMAT format,DXGI_SAMPLE_DESC samples,D3D12_CPU_DESCRIPTOR_HANDLE rtv,ID3D12Resource*) {
             used=index;
             auto& slot=slots[index];
             const auto old=slot.image.Get()?slot.image->GetDesc():D3D12_RESOURCE_DESC{};
@@ -82,7 +84,7 @@ public:
             cmd->RSSetViewports(1,&vp);cmd->RSSetScissorRects(1,&state.scissor);cmd->OMSetRenderTargets(1,&rtv,FALSE,nullptr);
             cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);cmd->DrawInstanced(3,1,0,0);
             movie_pass::Transition12(cmd,slot.image.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
-        });
+        },nullptr,executed,12);
         if (drew) {
             const UINT64 next=++reads;
             if (SUCCEEDED(target.Queue()->Signal(consumed.Get(),next))) slots[used].consumed=next;

@@ -12,9 +12,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 HEADER = struct.Struct("<4sIII")
 RECORD = struct.Struct("<IIIIHHB3x")
+MATERIAL_PAIR = struct.Struct("<III")
 FOURCC = {int.from_bytes(code, "little"): stride for code, stride in
           ((b"DXT1", 8), (b"DXT3", 16), (b"DXT5", 16))}
 UNCOMPRESSED = {21, 22}  # A8R8G8B8, X8R8G8B8
+L8 = 50
 MAPPINGS = ("Xbox 360 Look", "Xbox 360 Look Bonus")
 MAX_EDGE = 8192
 
@@ -46,6 +48,8 @@ def mip_size(width, height, fmt, levels):
             total += ((width + 3) // 4) * ((height + 3) // 4) * FOURCC[fmt]
         elif fmt in UNCOMPRESSED:
             total += width * height * 4
+        elif fmt == L8:
+            total += width * height
         else:
             raise ValueError(f"Unsupported format {fmt:#x}")
         width, height = max(1, width // 2), max(1, height // 2)
@@ -256,8 +260,14 @@ def deduplicate_images(assets):
     return {texture_id: replacements[asset] for texture_id, asset in assets.items()}
 
 
-def write_pack(assets, output):
+def write_pack(assets, output, material_pairs=()):
+    pairs = sorted(material_pairs)
+    if pairs and (len(assets) > 2048 or len(pairs) > 4096 or len({(d, n) for d, n, _ in pairs}) != len(pairs)
+                  or any(not d or not n or key not in assets or assets[key].format != L8 for d, n, key in pairs)):
+        raise ValueError("Invalid material bindings.")
     table_end = HEADER.size + len(assets) * RECORD.size
+    if pairs:
+        table_end += 4 + len(pairs) * MATERIAL_PAIR.size
     offsets = {}
     with output.open("w+b") as stream:
         stream.seek(table_end)
@@ -274,10 +284,14 @@ def write_pack(assets, output):
                     pending -= len(data)
         length = stream.tell()
         stream.seek(0)
-        stream.write(HEADER.pack(b"ULTX", 1, len(assets), length))
+        stream.write(HEADER.pack(b"ULTX", 2 if pairs else 1, len(assets), length))
         for key, asset in sorted(assets.items()):
             stream.write(RECORD.pack(key, offsets[asset], asset.size, asset.format,
                                      asset.width, asset.height, asset.levels))
+        if pairs:
+            stream.write(struct.pack("<I", len(pairs)))
+            for pair in pairs:
+                stream.write(MATERIAL_PAIR.pack(*pair))
     full = sum(max(asset.width, asset.height) > 4096 for asset in assets.values())
     print(f"{len(assets)} texture IDs, {len(offsets)} unique images, {full} IDs above 4K, {length:,} bytes")
 

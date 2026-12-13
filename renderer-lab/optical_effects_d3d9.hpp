@@ -1,18 +1,16 @@
 #pragma once
+#include "ambient_occlusion_camera.hpp"
+#include <cstring>
 #include "movie_d3d.hpp"
+#include "camera_treatment.hpp"
+#include "optical_lens_model.hpp"
 #include "optical_effects_shaders.inc"
+#include "camera_treatment_shaders.inc"
 
 namespace optical_effects {
 
-constexpr unsigned maxLightSources = 12;
-
-enum class EmitterProfile { Point, Sun, Headlamp, Signal, Beacon, Fixture };
-
-struct LightSource {
-    float x, y, strength, radius;
-    float red, green, blue, profile;
-    float halfAxisX = 0.f, halfAxisY = 0.f, reserved[2]{};
-};
+constexpr DWORD rgbWriteMask = D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE;
+constexpr UINT reflectionStripWidth = maxLightSources * reflectionPaths * 2;
 
 struct Target {
     movie_pass::Com<IDirect3DTexture9> image;
@@ -31,6 +29,50 @@ struct Target {
     }
 };
 
+inline HRESULT CaptureRegion(IDirect3DDevice9* device, IDirect3DSurface9* source,
+                             const D3DVIEWPORT9& view, const D3DSURFACE_DESC& desc,
+                             const Target& image, Target& resolve) {
+    const RECT bounds{LONG(view.X), LONG(view.Y), LONG(view.X + view.Width), LONG(view.Y + view.Height)};
+    if (desc.MultiSampleType == D3DMULTISAMPLE_NONE)
+        return device->StretchRect(source, &bounds, image.surface.Get(), nullptr, D3DTEXF_NONE);
+    if (view.Width == desc.Width && view.Height == desc.Height)
+        return device->StretchRect(source, nullptr, image.surface.Get(), nullptr, D3DTEXF_NONE);
+    // Resolve the full multisampled surface before cropping the camera viewport.
+    if (!resolve.Prepare(device, desc.Width, desc.Height, desc.Format)) return D3DERR_NOTAVAILABLE;
+    const auto result = device->StretchRect(source, nullptr, resolve.surface.Get(), nullptr, D3DTEXF_NONE);
+    return FAILED(result) ? result : device->StretchRect(resolve.surface.Get(), &bounds, image.surface.Get(), nullptr, D3DTEXF_NONE);
+}
+
+struct FullscreenVertex { float x, y, z, w, u, v; };
+
+inline std::array<FullscreenVertex, 4> FullscreenVertices(const D3DVIEWPORT9& view) {
+    const float x = float(view.X) - 0.5f, y = float(view.Y) - 0.5f;
+    const float right = x + view.Width, bottom = y + view.Height;
+    return {{{x,y,0,1,0,0}, {right,y,0,1,1,0}, {x,bottom,0,1,0,1}, {right,bottom,0,1,1,1}}};
+}
+
+inline void PrepareFullscreen(IDirect3DDevice9* device, D3DTEXTUREFILTERTYPE filter, DWORD samplerCount, DWORD writeMask) {
+    device->SetVertexShader(nullptr);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
+    for (const auto state : {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_ALPHATESTENABLE,
+                              D3DRS_ALPHABLENDENABLE, D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SCISSORTESTENABLE,
+                              D3DRS_FOGENABLE, D3DRS_LIGHTING, D3DRS_SRGBWRITEENABLE})
+        device->SetRenderState(state, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, writeMask);
+    for (DWORD sampler = 0; sampler < samplerCount; ++sampler) {
+        device->SetSamplerState(sampler, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        device->SetSamplerState(sampler, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        device->SetSamplerState(sampler, D3DSAMP_MINFILTER, filter);
+        device->SetSamplerState(sampler, D3DSAMP_MAGFILTER, filter);
+        device->SetSamplerState(sampler, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        device->SetSamplerState(sampler, D3DSAMP_SRGBTEXTURE, FALSE);
+    }
+    device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+}
+
 class FrameState {
 public:
     FrameState(IDirect3DDevice9* device, IDirect3DStateBlock9* state,
@@ -42,6 +84,8 @@ public:
         device->SetTexture(2, nullptr);
         device->SetTexture(3, nullptr);
         device->SetTexture(4, nullptr);
+        device->SetTexture(5, nullptr);
+        device->SetTexture(6, nullptr);
         device->SetDepthStencilSurface(nullptr);
         device->SetRenderTarget(0, color);
         device->SetDepthStencilSurface(depth);
@@ -57,23 +101,33 @@ private:
     D3DVIEWPORT9 viewport;
 };
 
+struct CameraDepth {
+    IDirect3DTexture9* texture{};
+    ambient_occlusion::Camera projection{};
+};
+
 class Pass {
 public:
     void Reset() {
         for (auto* target : {&scene, &resolve, &highlights, &blur, &bloom, &coarseBloom, &wideBlur,
-                            &wide, &tailSeed, &tailBlur, &tail, &emitters, &flare}) target->Reset();
+                            &wide, &tailSeed, &tailBlur, &tail, &emitters, &flare, &rowLoss, &rowMask}) target->Reset();
         for (auto* shader : {&highlightProgram, &gaussianProgram, &wideProgram, &flareProgram,
-                            &emitterProgram, &compositeProgram}) shader->Reset();
+                            &emitterProgram, &compositeProgram, &treatmentProgram, &treatmentOpticsProgram, &measureRows, &locateRows}) shader->Reset();
+        reflectionData.Reset();
+        reflectionLockFlags = 0;
         state.Reset();
         device = nullptr;
         retryAfter = 0;
     }
 
-    HRESULT Draw(IDirect3DDevice9* host, bool bloomEnabled, const LightSource* sources, unsigned sourceCount) {
-        if (!host || (!bloomEnabled && !sourceCount)) return S_FALSE;
+    HRESULT Draw(IDirect3DDevice9* host, bool bloomEnabled, const LightSource* sources, unsigned sourceCount,
+                 CameraProjection camera = {}, const camera_treatment::Settings& treatment = {},
+                 const CameraDepth& sceneDepth = {}) {
+        if (!host || (!bloomEnabled && !sourceCount && !treatment.Active())) return S_FALSE;
         const auto now = GetTickCount64();
         if (now < retryAfter) return S_FALSE;
-        const auto result = DrawFrame(host, bloomEnabled, sources, std::min(sourceCount, maxLightSources));
+        const auto result = DrawFrame(host, bloomEnabled, sources, std::min(sourceCount, maxLightSources),
+                                      camera, treatment, sceneDepth);
         if (FAILED(result)) {
             Reset();
             retryAfter = now + 1500;
@@ -81,9 +135,14 @@ public:
         return result;
     }
 
+    bool CanRun(IDirect3DDevice9* host) const { return host && GetTickCount64() >= retryAfter; }
+
 private:
-    HRESULT DrawFrame(IDirect3DDevice9* host, bool bloomEnabled, const LightSource* sources, unsigned sourceCount) {
+    HRESULT DrawFrame(IDirect3DDevice9* host, bool bloomEnabled, const LightSource* sources, unsigned sourceCount,
+                      CameraProjection camera, const camera_treatment::Settings& treatment, const CameraDepth& sceneDepth) {
         const bool flareEnabled = sourceCount != 0;
+        const bool optics = bloomEnabled || flareEnabled;
+        const bool treated = treatment.Active();
         movie_pass::Com<IDirect3DSurface9> back, depth, secondary;
         D3DSURFACE_DESC desc{};
         D3DVIEWPORT9 view{};
@@ -120,18 +179,60 @@ private:
             height = (view.Height + 3) / 4;
             format = desc.Format;
         }
-        if (!Prepare(bloomEnabled, flareEnabled)) return D3DERR_NOTAVAILABLE;
+        if (!Prepare(bloomEnabled, flareEnabled, treated)) return D3DERR_NOTAVAILABLE;
         if (!bloomEnabled) {
             for (auto* target : {&highlights, &blur, &bloom, &coarseBloom, &wideBlur, &wide,
                                 &tailSeed, &tailBlur, &tail}) target->Reset();
         }
         HRESULT hr;
-        if (FAILED(hr = Capture(back.Get(), view, desc.MultiSampleType))) return hr;
+        if (FAILED(hr = CaptureRegion(device, back.Get(), view, desc, scene, resolve))) return hr;
         if (FAILED(hr = state->Capture())) return hr;
         FrameState restore(device, state.Get(), back.Get(), depth.Get(), view);
         if (FAILED(hr = device->SetDepthStencilSurface(nullptr))) return hr;
 
-        PrepareQuad();
+        PrepareFullscreen(device, D3DTEXF_LINEAR, treated ? 7 : 5, rgbWriteMask);
+        if (treated) {
+            D3DSURFACE_DESC depthDesc{};
+            const bool readable = sceneDepth.texture && SUCCEEDED(sceneDepth.texture->GetLevelDesc(0, &depthDesc)) &&
+                                  depthDesc.Width == desc.Width && depthDesc.Height == desc.Height &&
+                                  view.MinZ == 0.f && view.MaxZ == 1.f;
+            if (FAILED(hr = device->SetTexture(5, readable ? sceneDepth.texture : nullptr))) return hr;
+            device->SetSamplerState(5, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+            device->SetSamplerState(5, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+            const float constants[]{
+                treatment.panX, treatment.panY, treatment.radial, treatment.blur,
+                treatment.maximumTrail, treatment.contrast, treatment.chroma,
+                static_cast<float>(view.Width) / view.Height,
+                treatment.dispersion, treatment.nitrous, treatment.motionScale, treatment.world360Desaturation,
+                treatment.elevationX, treatment.elevationY, treatment.elevationZ,
+                treatment.colorProfile == camera_treatment::ColorProfile::MrReal ? 1.f : 0.f,
+                float(view.X) / desc.Width, float(view.Y) / desc.Height,
+                float(view.Width) / desc.Width, float(view.Height) / desc.Height,
+                sceneDepth.projection.depthScale, readable ? sceneDepth.projection.depthOffset : 0.f,
+                float(view.Width), float(view.Height)};
+            if (FAILED(hr = device->SetPixelShaderConstantF(193, constants, 6))) return hr;
+            if (treatment.world360Desaturation > 0.f) {
+                // Two narrow GPU strips, reused until the viewport or device changes.
+                if ((!measureRows.Get() && FAILED(device->CreatePixelShader(MeasureRowsCode, measureRows.Put()))) ||
+                    (!locateRows.Get() && FAILED(device->CreatePixelShader(LocateRowsCode, locateRows.Put()))) ||
+                    !rowLoss.Prepare(device, 1, view.Height, D3DFMT_A8R8G8B8) ||
+                    !rowMask.Prepare(device, 1, view.Height, D3DFMT_A8R8G8B8)) return D3DERR_NOTAVAILABLE;
+                const D3DVIEWPORT9 strip{0, 0, 1, view.Height, 0.f, 1.f};
+                const float unused[4]{};
+                if (FAILED(hr = device->SetTexture(6, nullptr)) ||
+                    FAILED(hr = DrawQuad(rowLoss.surface.Get(), strip, measureRows.Get(), nullptr, nullptr,
+                                         unused, nullptr, nullptr, scene.image.Get())) ||
+                    FAILED(hr = DrawQuad(rowMask.surface.Get(), strip, locateRows.Get(), rowLoss.image.Get(),
+                                         nullptr, unused)) ||
+                    FAILED(hr = device->SetRenderTarget(0, back.Get())) ||
+                    FAILED(hr = device->SetTexture(6, rowMask.image.Get()))) return hr;
+            }
+            if (!optics) {
+                const float unused[4]{};
+                return DrawQuad(back.Get(), view, treatmentProgram.Get(), nullptr, nullptr, unused,
+                                nullptr, nullptr, scene.image.Get());
+            }
+        }
         const D3DVIEWPORT9 small{0, 0, width, height, 0.f, 1.f};
         const D3DVIEWPORT9 coarse{0, 0, (width + 1) / 2, (height + 1) / 2, 0.f, 1.f};
         const D3DVIEWPORT9 broad{0, 0, (coarse.Width + 1) / 2, (coarse.Height + 1) / 2, 0.f, 1.f};
@@ -151,31 +252,70 @@ private:
                 FAILED(hr = BlurBloom(tailSeed, tailBlur, tail, broad, aspect, 0.027f))) return hr;
         }
         if (flareEnabled) {
-            static_assert(sizeof(LightSource) == sizeof(float) * 12);
-            const float settings[]{static_cast<float>(sourceCount), static_cast<float>(maxLightSources), aspect, 0.f};
+            static_assert(sizeof(LightSource) == sizeof(float) * 16);
+            const bool reflectionsReady = UploadReflections(sources, sourceCount, aspect, camera);
+            const float settings[]{static_cast<float>(sourceCount), static_cast<float>(maxLightSources), aspect,
+                                   reflectionsReady ? 1.f / reflectionStripWidth : 0.f};
             const D3DVIEWPORT9 sourceStrip{0, 0, sourceCount, 1, 0.f, 1.f};
-            if (FAILED(hr = device->SetPixelShaderConstantF(1, &sources[0].x, sourceCount * 3))) return hr;
-            if (FAILED(hr = DrawQuad(emitters.surface.Get(), sourceStrip, emitterProgram.Get(),
-                                     scene.image.Get(), nullptr, settings)) ||
-                FAILED(hr = DrawQuad(flare.surface.Get(), small, flareProgram.Get(),
-                                     nullptr, emitters.image.Get(), settings))) return hr;
+            if (FAILED(hr = device->SetPixelShaderConstantF(1, &sources[0].x, sourceCount * 4))) return hr;
+            if (FAILED(hr = device->SetRenderState(D3DRS_COLORWRITEENABLE, rgbWriteMask | D3DCOLORWRITEENABLE_ALPHA)))
+                return hr;
+            hr = DrawQuad(emitters.surface.Get(), sourceStrip, emitterProgram.Get(), scene.image.Get(), nullptr, settings);
+            if (FAILED(hr)) return hr;
+            if (FAILED(hr = device->SetRenderState(D3DRS_COLORWRITEENABLE, rgbWriteMask))) return hr;
+            device->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+            device->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+            if (FAILED(hr = DrawQuad(flare.surface.Get(), small, flareProgram.Get(),
+                                    nullptr, emitters.image.Get(), settings,
+                                    reflectionsReady ? reflectionData.Get() : nullptr))) return hr;
+            device->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+            device->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
         }
 
-        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVDESTCOLOR);
-        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-        device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-        const float weights[]{bloomEnabled ? 2.75f : 0.f, flareEnabled ? 1.22f : 0.f, 0.f, 0.f};
-        return DrawQuad(back.Get(), view, compositeProgram.Get(),
+        if (!treated) {
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVDESTCOLOR);
+            device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+        }
+        const float bloomWeight = treatment.contrast > 0.f ? 1.95f : 2.75f;
+        const float weights[]{bloomEnabled ? bloomWeight : 0.f, flareEnabled ? 1.22f : 0.f, 0.f, 0.f};
+        return DrawQuad(back.Get(), view, treated ? treatmentOpticsProgram.Get() : compositeProgram.Get(),
                         bloomEnabled ? bloom.image.Get() : flare.image.Get(),
                         flareEnabled ? flare.image.Get() : bloom.image.Get(), weights,
                         bloomEnabled ? wide.image.Get() : flare.image.Get(),
                         bloomEnabled ? tail.image.Get() : flare.image.Get(), scene.image.Get());
     }
 
-    bool Prepare(bool bloomEnabled, bool flareEnabled) {
+    bool UploadReflections(const LightSource* sources, unsigned count, float aspect, CameraProjection camera) {
+        if (!reflectionData.Get()) {
+            if (SUCCEEDED(device->CreateTexture(reflectionStripWidth, 1, 1, D3DUSAGE_DYNAMIC,
+                                                D3DFMT_A32B32G32R32F, D3DPOOL_DEFAULT, reflectionData.Put(), nullptr))) {
+                reflectionLockFlags = D3DLOCK_DISCARD;
+            } else if (FAILED(device->CreateTexture(reflectionStripWidth, 1, 1, 0, D3DFMT_A32B32G32R32F,
+                                                    D3DPOOL_MANAGED, reflectionData.Put(), nullptr))) {
+                return false;
+            }
+        }
+        static_assert(sizeof(LensReflection) == sizeof(float) * 8);
+        LensReflection reflections[maxLightSources][reflectionPaths]{};
+        for (unsigned i = 0; i < count; ++i) PrepareLensReflections(sources[i], aspect, camera, reflections[i]);
+        D3DLOCKED_RECT mapped{};
+        if (FAILED(reflectionData.Get()->LockRect(0, &mapped, nullptr, reflectionLockFlags))) return false;
+        std::memcpy(mapped.pBits, reflections, sizeof(reflections));
+        return SUCCEEDED(reflectionData.Get()->UnlockRect(0));
+    }
+
+    bool Prepare(bool bloomEnabled, bool flareEnabled, bool treated) {
         if (!state.Get() && FAILED(device->CreateStateBlock(D3DSBT_ALL, state.Put()))) return false;
-        if (!compositeProgram.Get() && FAILED(device->CreatePixelShader(OpticalCompositeCode, compositeProgram.Put()))) return false;
+        if (bloomEnabled || flareEnabled) {
+            if (treated) {
+                if (!treatmentOpticsProgram.Get() &&
+                    FAILED(device->CreatePixelShader(TreatmentOpticsMainCode, treatmentOpticsProgram.Put()))) return false;
+            } else if (!compositeProgram.Get() &&
+                       FAILED(device->CreatePixelShader(OpticalCompositeCode, compositeProgram.Put()))) return false;
+        } else if (treated && !treatmentProgram.Get() &&
+                   FAILED(device->CreatePixelShader(TreatmentMainCode, treatmentProgram.Put()))) return false;
         const UINT coarseWidth = (width + 1) / 2, coarseHeight = (height + 1) / 2;
         const UINT broadWidth = (coarseWidth + 1) / 2, broadHeight = (coarseHeight + 1) / 2;
         if (!scene.Prepare(device, viewWidth, viewHeight, format)) return false;
@@ -199,43 +339,6 @@ private:
                 flare.Prepare(device, width, height, D3DFMT_A8R8G8B8));
     }
 
-    HRESULT Capture(IDirect3DSurface9* back, const D3DVIEWPORT9& view, D3DMULTISAMPLE_TYPE samples) {
-        const RECT source{static_cast<LONG>(view.X), static_cast<LONG>(view.Y),
-                          static_cast<LONG>(view.X + view.Width), static_cast<LONG>(view.Y + view.Height)};
-        if (samples == D3DMULTISAMPLE_NONE)
-            return device->StretchRect(back, &source, scene.surface.Get(), nullptr, D3DTEXF_NONE);
-        if (view.Width == fullWidth && view.Height == fullHeight)
-            return device->StretchRect(back, nullptr, scene.surface.Get(), nullptr, D3DTEXF_NONE);
-        // D3D9 requires a whole-surface resolve before copying an MSAA subview.
-        if (!resolve.Prepare(device, fullWidth, fullHeight, format)) return D3DERR_NOTAVAILABLE;
-        const HRESULT msaa = device->StretchRect(back, nullptr, resolve.surface.Get(), nullptr, D3DTEXF_NONE);
-        if (FAILED(msaa)) return msaa;
-        return device->StretchRect(resolve.surface.Get(), &source, scene.surface.Get(), nullptr, D3DTEXF_NONE);
-    }
-
-    void PrepareQuad() {
-        device->SetVertexShader(nullptr);
-        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-        for (const auto state : {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_ALPHATESTENABLE,
-                                  D3DRS_ALPHABLENDENABLE, D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SCISSORTESTENABLE,
-                                  D3DRS_FOGENABLE, D3DRS_LIGHTING, D3DRS_SRGBWRITEENABLE})
-            device->SetRenderState(state, FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
-        device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
-                                                         D3DCOLORWRITEENABLE_BLUE);
-        for (DWORD sampler : {0ul, 1ul, 2ul, 3ul, 4ul}) {
-            device->SetSamplerState(sampler, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-            device->SetSamplerState(sampler, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-            device->SetSamplerState(sampler, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-            device->SetSamplerState(sampler, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-            device->SetSamplerState(sampler, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-            device->SetSamplerState(sampler, D3DSAMP_SRGBTEXTURE, FALSE);
-        }
-        device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
-        device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-    }
-
     HRESULT BlurBloom(const Target& input, const Target& scratch, const Target& output,
                       const D3DVIEWPORT9& viewport, float aspect, float radius) {
         const float horizontal[]{std::max(1.15f / viewport.Width, radius / aspect), 0.f, 0.f, 0.f};
@@ -251,11 +354,7 @@ private:
                      IDirect3DTexture9* first, IDirect3DTexture9* second, const float (&constants)[4],
                      IDirect3DTexture9* third = nullptr, IDirect3DTexture9* fourth = nullptr,
                      IDirect3DTexture9* camera = nullptr) {
-        struct Vertex { float x, y, z, w, u, v; };
-        const float x = static_cast<float>(viewport.X) - 0.5f, y = static_cast<float>(viewport.Y) - 0.5f;
-        const float right = x + viewport.Width, bottom = y + viewport.Height;
-        const Vertex quad[]{{x,y,0,1,0,0}, {right,y,0,1,1,0},
-                            {x,bottom,0,1,0,1}, {right,bottom,0,1,1,1}};
+        const auto quad = FullscreenVertices(viewport);
         device->SetTexture(0, nullptr);
         device->SetTexture(1, nullptr);
         device->SetTexture(2, nullptr);
@@ -269,7 +368,7 @@ private:
             FAILED(hr = device->SetTexture(4, camera)) ||
             FAILED(hr = device->SetPixelShaderConstantF(0, constants, 1)))
             return hr;
-        return device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
+        return device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad.data(), sizeof(quad[0]));
     }
 
     IDirect3DDevice9* device = nullptr;
@@ -277,9 +376,14 @@ private:
     UINT viewWidth = 0, viewHeight = 0, fullWidth = 0, fullHeight = 0;
     D3DFORMAT format = D3DFMT_UNKNOWN, bloomFormat = D3DFMT_A8R8G8B8;
     ULONGLONG retryAfter = 0;
+    Target rowLoss, rowMask;
     Target scene, resolve, highlights, blur, bloom, coarseBloom, wideBlur, wide, tailSeed, tailBlur, tail, emitters, flare;
+    movie_pass::Com<IDirect3DTexture9> reflectionData;
+    DWORD reflectionLockFlags = 0;
     movie_pass::Com<IDirect3DStateBlock9> state;
-    movie_pass::Com<IDirect3DPixelShader9> highlightProgram, gaussianProgram, wideProgram, emitterProgram, flareProgram,
-                                          compositeProgram;
+    movie_pass::Com<IDirect3DPixelShader9> measureRows, locateRows,
+                                          highlightProgram, gaussianProgram, wideProgram, emitterProgram, flareProgram,
+                                          compositeProgram, treatmentProgram, treatmentOpticsProgram;
 };
 } // namespace optical_effects
+

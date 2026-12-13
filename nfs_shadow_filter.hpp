@@ -153,3 +153,4 @@ unsigned ImproveEffect(IDirect3DDevice9* device, const void* data, unsigned byte
     return count;
 }
 } // namespace unlimited_shadow_filter
+

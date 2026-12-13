@@ -14,11 +14,13 @@
 #include <initializer_list>
 #include <algorithm>
 #include <array>
+#include <map>
 #include "game.h"
 #include "integration.hpp"
 #include "../../nfs_settings.hpp"
 #include "../../nfs_discx.hpp"
 #include "../../nfs_pad_prompts.hpp"
+#include "../../nfs_race_hud_layout.hpp"
 
 #define THISCALL __attribute__((thiscall))
 #undef FASTCALL
@@ -40,8 +42,8 @@ struct Config {
     int p2CareerCars = 1;
     int p2MenuInput = 1;
     float minimapScale = 0.8f;
-    int stickDeadzone = 7849;
-    int triggerThreshold = 30;
+    int stickDeadzone = -1;
+    int triggerThreshold = -1;
     int maxAI = 4;           // most AI racers selectable in split screen
     uint32_t aiIconColor = 0xFF3C3C;   // minimap tint for AI racers (RGB)
     int speedTrapScore = 1;  // speed trap score on each player's HUD
@@ -83,8 +85,8 @@ static void LoadConfig() {
       if (cfg.minimapScale < 0.3f || cfg.minimapScale > 1.5f) cfg.minimapScale = 0.8f; }
     { char b[32]; GetPrivateProfileStringA("SplitScreen", "ViewWidening", "0.25", b, sizeof b, ini); cfg.widen = (float)atof(b);
       if (cfg.widen < 0) cfg.widen = 0; if (cfg.widen > 1) cfg.widen = 1; }
-    cfg.stickDeadzone = GetPrivateProfileIntA("Player2", "StickDeadzone", 7849, ini);
-    cfg.triggerThreshold = GetPrivateProfileIntA("Player2", "TriggerThreshold", 30, ini);
+    cfg.stickDeadzone = GetPrivateProfileIntA("Player2", "StickDeadzone", -1, ini);
+    cfg.triggerThreshold = GetPrivateProfileIntA("Player2", "TriggerThreshold", -1, ini);
     GetModuleFileNameW(nullptr, g_ctlIni, MAX_PATH);
     if (auto* filename = wcsrchr(g_ctlIni, L'\\')) {
         const auto remaining = MAX_PATH - (filename + 1 - g_ctlIni);
@@ -337,21 +339,12 @@ static void FASTCALL Hook_PressStartNotify(void* self, void*, uint32_t msg, void
 typedef void (THISCALL *QPSFn)(void* fe, const char* name, int arg, uint32_t mask, int b);
 static QPSFn g_qpsTramp = nullptr;
 static void StartJoinScreen();
-static void StartCustomPlayerChoice();
 static bool FourRace();
 static void FourCarSelReset();
 static void CaptureFourPlayerOne();
 static int g_carSelectPlayer = -1;
 static char g_lastPkg[64];
 
-struct CustomTrackSwitch {
-    void* frontend;
-    const char* package;
-    int arg;
-    uint32_t mask;
-    int flags;
-};
-static CustomTrackSwitch customTrackSwitch{};
 // Player 2's car select creates a fresh multiplayer profile for player 2 (CreateMultiplayerProfile,
 // called from the UIQRCarSelect constructor) with only the stock cars, so there are no career or
 // My Cars entries. Right after it is created, give player 2 a copy of player 1's car stable
@@ -427,25 +420,6 @@ static void InstallQPSDetour() {
     uint8_t j[7] = { 0xE9, 0, 0, 0, 0, 0x90, 0x90 };
     *(int32_t*)(j + 1) = (int32_t)((uintptr_t)Hook_QueuePackageSwitch - (0x525940 + 5));
     WriteMem(0x525940, j, 7);
-}
-
-static void FASTCALL SelectCustomTrack(void* fe, void*, const char* package, int arg, uint32_t mask, int flags) {
-    const auto* database = *G::pFEDatabase;
-    // The stock local Track Select screen queues its options panel here.
-    // Tollbooth has no two-player race setup.
-    if (cfg.enabled && package && !_stricmp(package, "Track_Options.fng") && arg &&
-        g_p1port >= 0 && g_p2port >= 0 && *G::pGameFlowState == 3 && *G::pQRMode == 1 &&
-        LocalQuickRace(database) && database[G::FEDB_NUMPLAYERS] == 1 &&
-        *reinterpret_cast<const int*>(database + 0x18) != 4) {
-        customTrackSwitch = {fe, package, arg, mask, flags};
-        StartCustomPlayerChoice();
-        return;
-    }
-    Hook_QueuePackageSwitch(fe, nullptr, package, arg, mask, flags);
-}
-
-static void InstallCustomTrackChoice() {
-    if (g_qpsTramp) PatchCall(0x7C1759, reinterpret_cast<void*>(&SelectCustomTrack), 0x525940);
 }
 
 // PC's cFEngJoyInput only allocates one ActionQueue slot, but the split screen code indexes
@@ -714,7 +688,7 @@ typedef void (THISCALL *AddOptionFn)(void* menu, void* opt);
 typedef void* (THISCALL *IconOptionCtorFn)(void* self, uint32_t tex, uint32_t name, uint32_t desc);
 
 static void FASTCALL Hook_QRAddOption(void* menu, void*, void* opt) {
-    ((AddOptionFn)o_AddOption)(menu, opt);  // CustomRace
+    ((AddOptionFn)o_AddOption)(menu, opt);  // Stock one-player Custom Race.
     RestoreP1Camera();
     if (!cfg.enabled || g_p1port < 0 || g_p2port < 0 || !g_qpsTramp) return;
     static void* callbacks[][2] = {
@@ -746,6 +720,7 @@ struct SplitWorldTarget {
     IDirect3DSurface9* depth = nullptr;
     IDirect3DSurface9* destination = nullptr;
     UINT width = 0, height = 0;
+    bool scaleCopyRejected = false;
 
     void Release() {
         if (color && color != resolved) color->Release();
@@ -863,8 +838,7 @@ typedef HRESULT (STDMETHODCALLTYPE *ResetFn)(IDirect3DDevice9*, D3DPRESENT_PARAM
 static ResetFn g_origReset = nullptr;
 static void ReleaseUIResources();
 static HRESULT STDMETHODCALLTYPE Hook_Reset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* pp) {
-    ReleaseResources();
-    ReleaseUIResources();
+    unlimited_split_screen::ReleaseDisplayResources();
     return g_origReset(d, pp);
 }
 static void HookDevice() {
@@ -1334,11 +1308,16 @@ static void RefreshEnvMapForView1() {
 }
 #include "quad.inc"
 
-static bool ResolveSplitScene(IDirect3DDevice9* device, const SplitWorldTarget& source, IDirect3DSurface9* destination,
+static bool ResolveSplitScene(IDirect3DDevice9* device, SplitWorldTarget& source, IDirect3DSurface9* destination,
                               UINT width, UINT height) {
     if (source.color != source.resolved &&
         FAILED(device->StretchRect(source.color, nullptr, source.resolved, nullptr, D3DTEXF_NONE))) return false;
-    if (SUCCEEDED(device->StretchRect(source.resolved, nullptr, destination, nullptr, D3DTEXF_LINEAR))) return true;
+    if (!source.scaleCopyRejected) {
+        const HRESULT copy = device->StretchRect(source.resolved, nullptr, destination, nullptr, D3DTEXF_LINEAR);
+        if (SUCCEEDED(copy)) return true;
+        // The same source and destination persist until a size or device change.
+        source.scaleCopyRejected = copy == D3DERR_INVALIDCALL || copy == D3DERR_NOTAVAILABLE;
+    }
     // A textured draw is also valid when the destination uses multisampling.
     if (!g_sb) device->CreateStateBlock(D3DSBT_ALL, &g_sb);
     if (!g_sb || FAILED(g_sb->Capture())) return false;
@@ -1622,6 +1601,7 @@ static void InstallLateHooks() {
     static bool done = false; if (done) return; done = true;
     uintptr_t o;
     if ((o = HookCall(G::CALL_QRMenu_AddOption2, (void*)Hook_QRAddOption, G::IconScrollerMenu_AddOption))) o_AddOption = o;
+    g_discxOwnsCursor = PatchCall(0x516f93, (void*)DrawNativeDiscCursor, 0x56fdb0);
     if ((o = HookCall(0x6E75A7, (void*)Hook_FrameComposite, 0x6E6E40))) {
         g_resolveBeforePost = InstallWorldPostBoundary();
         g_frameComposite = (G::IntFn)o;
@@ -1708,7 +1688,6 @@ static void Install() {
 
     ExpandFrontendRenderStorage();
     InstallQPSDetour();
-    InstallCustomTrackChoice();
     { uintptr_t o = HookCall(0x6660E2, (void*)Hook_FEInitInput, 0x516D70); if (o) o_FEInitInput = o; }
     { uintptr_t o = HookCall(0x6660DD, (void*)Hook_IOModuleInit, 0x63CD00); if (o) o_IOInit = o; }
     if (*(uint32_t*)0x8B72D0 == 0x7A3F20) { void* f = (void*)Hook_PressStartNotify; WriteMem(0x8B72D0, &f, 4); }
@@ -1717,9 +1696,12 @@ static void Install() {
 }
 
 static bool CheckVersion() {
-    // speed.exe v1.3: UIQRMainMenu::Setup prologue and the PC CarLoaderPoolSizes value
-    const uint8_t sig[] = { 0x6A, 0xFF, 0x68, 0x3C, 0x2B, 0x88, 0x00 };
-    return !memcmp((void*)0x7AA730, sig, sizeof sig) && *(int*)0x8F7EF0 == 50000;
+    // Match v1.3 code. The vehicle streaming patch can resize CarLoaderPoolSizes
+    // before this check, and split screen needs to inherit the expanded pool.
+    constexpr uint8_t quickRaceSetup[] = {0x6A, 0xFF, 0x68, 0x3C, 0x2B, 0x88, 0x00};
+    constexpr uint8_t readCarPool[] = {0x8B, 0x35, 0xF0, 0x7E, 0x8F, 0x00};
+    return !memcmp(reinterpret_cast<const void*>(0x7AA730), quickRaceSetup, sizeof quickRaceSetup) &&
+           !memcmp(reinterpret_cast<const void*>(0x664A24), readCarPool, sizeof readCarPool);
 }
 
 static void LogCrashMarker() {}
@@ -1793,6 +1775,11 @@ void unlimited_split_screen::SetGameWindow(HWND window) {
     SetDiscGameWindow(window);
 }
 
+void unlimited_split_screen::ReleaseDisplayResources() {
+    ReleaseUIResources();
+    ReleaseResources();
+}
+
 void unlimited_split_screen::SetDiscCover(std::shared_ptr<const unlimited_discx::Cover> cover) {
     g_discCover = std::move(cover);
 }
@@ -1809,6 +1796,10 @@ void unlimited_split_screen::SetPostPreferences(int filters, int motionBlur) {
 bool unlimited_split_screen::DrawingPlayerPane() { return g_drawingPlayerPane; }
 
 unsigned unlimited_split_screen::CameraSlot() { return g_pass ? static_cast<unsigned>(g_passSlot) + 1 : 0; }
+
+void* unlimited_split_screen::CameraVehicle() {
+    return PlayerSimable(g_pass ? g_passSlot : 0);
+}
 
 bool unlimited_split_screen::RaceActive() {
     return installed && SplitRaceSetup() && *G::pSimUserMode == 1 && *G::pGameFlowState == 6;
@@ -1860,6 +1851,8 @@ unlimited_split_screen::PadName unlimited_split_screen::ReadPadName(unsigned ind
     sdl->unlock();
     return name;
 }
+
+#include "sdl_axes.inc"
 
 unlimited_split_screen::PromptPad unlimited_split_screen::ReadPromptPad(unsigned index) {
     XINPUT_STATE state{};

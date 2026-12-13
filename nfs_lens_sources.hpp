@@ -13,13 +13,7 @@ struct LensCandidate {
     bool fixture = false;
 };
 
-struct TunnelFixture {
-    float center[3];
-    float halfAxis[3];
-};
-#include "renderer-lab/tunnel_fixture_geometry.inc"
-bool tunnelFixturesAvailable = false;
-
+using vehicle_lighting::tunnelFixtures;
 float DistanceSquared(const float (&first)[3], const float (&second)[3]) {
     const float x = first[0] - second[0];
     const float y = first[1] - second[1];
@@ -78,13 +72,16 @@ struct NativeEmitterContext {
     bool reflection = false;
 };
 NativeEmitterContext nativeEmitter;
+bool solarRenderInstalled = false;
+float nativeSolarCoverage = 0.f;
+ULONGLONG nativeSolarObservedAt = 0;
 
 EmitterProfile SelectEmitterProfile(unsigned nativeType, bool world) {
     switch (nativeType) {
     case 0: return EmitterProfile::Headlamp;
     case 1: case 2: case 3: case 17: return EmitterProfile::Signal;
     case 5: case 6: case 7: case 10: case 11: case 12: return EmitterProfile::Beacon;
-    default: return world ? EmitterProfile::Fixture : EmitterProfile::Point;
+    default: return world ? EmitterProfile::Bulb : EmitterProfile::Point;
     }
 }
 
@@ -104,12 +101,27 @@ int __cdecl DrawTrackedEmitter(void* view, const std::uint8_t* light, const D3DM
     return result;
 }
 
-// eView points to the camera matrices used by the stock screen projector.
-bool ProjectLensSource(const void* view, const float (&world)[3], LensCandidate& candidate) {
-    if (!view) return false;
+const D3DMATRIX* LensViewProjection(const void* view) {
+    // Use the same world-to-clip transform as the game's sun and light sprites.
+    if (!view) return nullptr;
     const auto* camera = *static_cast<const std::uint8_t* const*>(view);
-    if (!camera) return false;
-    const auto& matrix = *reinterpret_cast<const D3DMATRIX*>(camera + 0x80);
+    return camera ? reinterpret_cast<const D3DMATRIX*>(camera + 0x80) : nullptr;
+}
+
+optical_effects::CameraProjection LensFieldOfView(const D3DMATRIX* matrix) {
+    if (!matrix) return {};
+    // Column lengths remove the camera's rotation from its view-projection.
+    const float right = std::hypot(matrix->_11, matrix->_21, matrix->_31);
+    const float up = std::hypot(matrix->_12, matrix->_22, matrix->_32);
+    const float forward = std::hypot(matrix->_14, matrix->_24, matrix->_34);
+    if (!(right > 0.001f && up > 0.001f && forward > 0.001f)) return {};
+    const optical_effects::CameraProjection projection{forward / right, forward / up};
+    if (projection.tangentX >= 0.15f && projection.tangentX <= 2.8f &&
+        projection.tangentY >= 0.10f && projection.tangentY <= 1.8f) return projection;
+    return {};
+}
+
+bool ProjectLensPosition(const D3DMATRIX& matrix, const float (&world)[3], LensCandidate& candidate) {
     const float w = world[0] * matrix._14 + world[1] * matrix._24 + world[2] * matrix._34 + matrix._44;
     if (!std::isfinite(w) || w <= 0.f) return false;
     const float x = world[0] * matrix._11 + world[1] * matrix._21 + world[2] * matrix._31 + matrix._41;
@@ -119,10 +131,20 @@ bool ProjectLensSource(const void* view, const float (&world)[3], LensCandidate&
     candidate.light.y = 0.5f - 0.5f * y / w;
     candidate.depth = z / w;
     std::copy_n(world, 3, candidate.world);
-    return candidate.light.x > 0.f && candidate.light.x < 1.f &&
-           candidate.light.y > 0.f && candidate.light.y < 1.f &&
+    return std::isfinite(candidate.light.x) && std::isfinite(candidate.light.y) &&
            std::isfinite(candidate.depth) && candidate.depth > 0.f &&
            (candidate.sun || candidate.depth < 1.f);
+}
+
+bool ProjectLensSource(const void* view, const float (&world)[3], LensCandidate& candidate) {
+    const auto* matrix = LensViewProjection(view);
+    if (!matrix || !ProjectLensPosition(*matrix, world, candidate)) return false;
+    const auto& light = candidate.light;
+    // A luminous footprint can graze the view before its centre enters it.
+    // The depth query and camera luminance still have to confirm visibility.
+    const float marginY = light.radius * 0.52f;
+    const float marginX = marginY * 0.64f;
+    return light.x >= -marginX && light.x <= 1.f + marginX && light.y >= -marginY && light.y <= 1.f + marginY;
 }
 
 struct LensVisibility {
@@ -140,18 +162,35 @@ struct LensVisibility {
         unsigned count = 0;
         unsigned view = 0;
         unsigned camera = 0;
+        ULONGLONG sampledAt = 0;
+    };
+    struct CameraSample {
+        D3DMATRIX projection{};
+        LONGLONG ticks = 0;
     };
 
     LensCandidate lamps[slots]{};
     unsigned lampCount = 0;
     optical_effects::LightSource visible[slots]{};
     unsigned visibleCount = 0;
+    optical_effects::LightSource solarObservation{};
+    ULONGLONG solarObservedAt = 0;
     Batch batches[8];
+    CameraSample cameras[5];
     movie_pass::Com<IDirect3DStateBlock9> state;
     movie_pass::Com<IDirect3DSurface9> queryColor;
     D3DSURFACE_DESC queryDescription{};
     unsigned view = 0;
     bool sampledForView = false;
+
+    static float Contribution(const LensCandidate& source) {
+        const auto& light=source.light;
+        const float edge=std::max({0.f,-light.x,light.x-1.f,-light.y,light.y-1.f});
+        const float extent=std::hypot(light.halfAxisX,light.halfAxisY);
+        const float footprint=std::max(light.radius,0.5f*extent);
+        const float onScreen=std::clamp(1.f-edge/std::max(footprint,0.001f),0.f,1.f);
+        return light.strength*footprint*footprint*onScreen;
+    }
 
     void Reset() {
         for (auto& batch : batches) {
@@ -160,18 +199,21 @@ struct LensVisibility {
         }
         state.Reset();
         queryColor.Reset();
+        for (auto& camera : cameras) camera = {};
         view = visibleCount = lampCount = 0;
+        solarObservedAt = 0;
+        nativeSolarObservedAt = 0;
         sampledForView = false;
     }
 
     void AddLamp(const LensCandidate& source) {
         for (unsigned i = 0; i < lampCount; ++i) {
             auto& lamp = lamps[i];
-            if ((source.emitter && lamp.emitter == source.emitter) ||
-                (lamp.light.profile == source.light.profile &&
-                 std::abs(lamp.light.x - source.light.x) < 0.003f &&
-                 std::abs(lamp.light.y - source.light.y) < 0.003f &&
-                 std::abs(lamp.depth - source.depth) < 0.001f)) {
+            const bool sameEmitter = source.emitter && lamp.emitter == source.emitter;
+            const bool coincident = std::abs(lamp.light.x - source.light.x) < 0.003f &&
+                                    std::abs(lamp.light.y - source.light.y) < 0.003f &&
+                                    std::abs(lamp.depth - source.depth) < 0.001f;
+            if (lamp.light.profile == source.light.profile && (sameEmitter || coincident)) {
                 if (source.light.strength > lamp.light.strength) lamp = source;
                 return;
             }
@@ -181,20 +223,32 @@ struct LensVisibility {
             return;
         }
         auto* weakest = std::min_element(lamps, lamps + lampCount, [](const auto& a, const auto& b) {
-            return a.light.strength < b.light.strength;
+            return Contribution(a)<Contribution(b);
         });
-        if (source.light.strength > weakest->light.strength) *weakest = source;
+        if (Contribution(source)>Contribution(*weakest)) *weakest = source;
     }
 
     void Update(IDirect3DDevice9* device, IDirect3DSurface9* sceneDepth, const LensCandidate* sun,
-                unsigned camera = 0) {
+                unsigned camera, const D3DMATRIX* projection) {
         visibleCount = 0;
         ++view;
-        const unsigned count = lampCount;
+        const unsigned budget = lightweightRendering ? 6u : 12u;
+        const unsigned count = std::min(lampCount,budget);
+        if (count<lampCount)
+            std::partial_sort(lamps,lamps+count,lamps+lampCount,
+                              [](const auto& a,const auto& b) { return Contribution(a)>Contribution(b); });
         lampCount = 0;
+        const auto now = GetTickCount64();
+        const auto cameraIndex = std::min(camera, unsigned(std::size(cameras) - 1));
+        auto& history = cameras[cameraIndex];
+        LARGE_INTEGER ticks{};
+        QueryPerformanceCounter(&ticks);
+        const auto previous = history;
+        history = projection ? CameraSample{*projection, ticks.QuadPart} : CameraSample{};
+        const float elapsed = previous.ticks && frequency.QuadPart > 0 ?
+            static_cast<float>(double(ticks.QuadPart - previous.ticks) / frequency.QuadPart) : 0.f;
         if (!sceneDepth || (!sun && !count)) return;
 
-        Batch* ready = nullptr;
         Batch* available = nullptr;
         for (auto& batch : batches) {
             bool pending = false;
@@ -209,13 +263,24 @@ struct LensVisibility {
             }
             if (pending) continue;
             if (!available || batch.view < available->view) available = &batch;
-            if (batch.count && batch.camera == camera && view - batch.view <= (camera ? 8u : 3u) &&
-                (!ready || batch.view > ready->view))
-                ready = &batch;
         }
-        if (ready) {
-            if (sun) AppendVisible(*sun, *ready);
-            for (unsigned i = 0; i < count; ++i) AppendVisible(lamps[i], *ready);
+        if (sun) AppendVisible(*sun, camera, now, previous, elapsed);
+        for (unsigned i = 0; i < count; ++i) AppendVisible(lamps[i], camera, now, previous, elapsed);
+
+        // Large, near fixtures contribute internal reflections. Share their
+        // energy so a whole row of lights cannot fill the lens with ghosts.
+        float fixtureEnergy = 0.f;
+        for (unsigned i = 0; i < visibleCount; ++i) {
+            auto& light = visible[i];
+            if (light.profile != float(EmitterProfile::Fixture)) continue;
+            const float extent = std::hypot(light.halfAxisX, light.halfAxisY);
+            const float proximity = std::clamp((extent - 0.012f) / 0.032f, 0.f, 1.f);
+            light.fixtureReflection = proximity * proximity * std::clamp(light.strength, 0.f, 1.f);
+            fixtureEnergy += light.fixtureReflection;
+        }
+        if (fixtureEnergy > 1.45f) {
+            for (unsigned i = 0; i < visibleCount; ++i)
+                visible[i].fixtureReflection *= 1.45f / fixtureEnergy;
         }
         if (!available) return;
 
@@ -267,36 +332,65 @@ struct LensVisibility {
         available->count = 0;
         available->view = view;
         available->camera = camera;
+        available->sampledAt = now;
         if (sun) Queue(device, viewport, depthDesc.MultiSampleType, *available, *sun);
         for (unsigned i = 0; i < count; ++i) Queue(device, viewport, depthDesc.MultiSampleType, *available, lamps[i]);
     }
 
 private:
-    void AppendVisible(const LensCandidate& current, const Batch& batch) {
+    void AppendVisible(const LensCandidate& current, unsigned camera, ULONGLONG now,
+                       const CameraSample& previous, float elapsed) {
         const Observation* closest = nullptr;
-        // A tracked lamp may move farther on screen between asynchronous queries.
-        float best = current.emitter ? 0.0025f : current.sun ? 0.0007f : 0.0003f;
-        for (unsigned i = 0; i < batch.count; ++i) {
-            const auto& entry = batch.observations[i];
-            if (entry.candidate.sun != current.sun ||
-                entry.candidate.light.profile != current.light.profile ||
-                entry.candidate.emitter != current.emitter ||
-                std::abs(entry.candidate.depth - current.depth) > 0.006f ||
-                (!current.sun && DistanceSquared(entry.candidate.world, current.world) > 2.25f))
-                continue;
-            const float dx = entry.candidate.light.x - current.light.x;
-            const float dy = entry.candidate.light.y - current.light.y;
-            const float distance = dx * dx + dy * dy;
-            if (distance < best) { best = distance; closest = &entry; }
+        unsigned latest = 0;
+        for (const auto& batch : batches) {
+            if (batch.camera != camera || batch.view < latest || now - batch.sampledAt > 150 ||
+                view - batch.view > (camera ? 10u : 5u)) continue;
+            // Use the latest returned observation for each emitter, even if
+            // another query from the same view is still pending on the GPU.
+            float best = current.sun ? 0.0064f : current.emitter ? 0.0049f : 0.0003f;
+            for (unsigned i = 0; i < batch.count; ++i) {
+                const auto& entry = batch.observations[i];
+                if (!entry.received || entry.candidate.sun != current.sun ||
+                    entry.candidate.light.profile != current.light.profile ||
+                    entry.candidate.emitter != current.emitter ||
+                    (!current.sun && (std::abs(entry.candidate.depth - current.depth) > 0.012f ||
+                                      DistanceSquared(entry.candidate.world, current.world) > 4.f))) continue;
+                const float dx = entry.candidate.light.x - current.light.x;
+                const float dy = entry.candidate.light.y - current.light.y;
+                const float distance = dx * dx + dy * dy;
+                if (distance < best) { best = distance; closest = &entry; latest = batch.view; }
+            }
         }
         // A longitudinal fixture can still be a strong source with part of
         // its tube behind a conduit or the edge of its own housing.
-        const float minimumCoverage = current.fixture ? 0.10f : current.sun ? 0.20f : 0.36f;
+        const float minimumCoverage = current.sun ? 0.035f : current.fixture ? 0.10f : 0.36f;
         const float fullCoverage = current.fixture ? 0.58f : 1.f;
-        if (!closest || closest->visible <= minimumCoverage || visibleCount == slots) return;
+        if (!closest || (!current.sun && closest->visible <= minimumCoverage) || visibleCount == slots) return;
         auto light = current.light;
-        light.strength *= std::clamp((closest->visible - minimumCoverage) /
-                                     (fullCoverage - minimumCoverage), 0.f, 1.f);
+        const float visibility = std::clamp((closest->visible - minimumCoverage) /
+                                            (fullCoverage - minimumCoverage), 0.f, 1.f);
+        light.coverage = visibility;
+        light.strength *= current.sun ? std::sqrt(visibility) : visibility;
+        if (elapsed >= 0.001f && elapsed < 0.10f) {
+            LensCandidate old = current;
+            if (ProjectLensPosition(previous.projection, current.world, old)) {
+                const float dx = light.x - old.light.x;
+                const float dy = light.y - old.light.y;
+                const float distance = std::hypot(dx, dy);
+                if (distance > 0.00001f && distance < 0.24f) {
+                    // A fixed shutter duration keeps the streak consistent as FPS changes.
+                    const float exposure = std::min((current.sun ? 0.020f : 0.025f) / elapsed,
+                                                    (current.sun ? 0.028f : 0.125f) / distance);
+                    light.motionX = dx * exposure;
+                    light.motionY = dy * exposure;
+                }
+            }
+        }
+        if (current.sun) {
+            solarObservation = light;
+            solarObservedAt = now;
+            if (solarRenderInstalled) return;
+        }
         visible[visibleCount++] = light;
     }
 
@@ -306,21 +400,36 @@ private:
         if (!entry.query.Get() && FAILED(device->CreateQuery(D3DQUERYTYPE_OCCLUSION, entry.query.Put()))) return;
         const float x = viewport.X + viewport.Width * source.light.x - 0.5f;
         const float y = viewport.Y + viewport.Height * source.light.y - 0.5f;
-        const float z = source.sun ? 0.9999f : std::max(0.f, source.depth - 0.000045f);
-        const float radius = std::max(2.f, viewport.Height * (source.sun ? 0.008f : 0.0025f));
+        const float z = source.sun ? std::clamp(source.depth - 0.00013f, 0.99f, 0.9999f) :
+                                     std::max(0.f, source.depth - 0.000045f);
+        const float radius = std::max(2.f, viewport.Height * (source.sun ? 0.012f : 0.0025f));
+        const float axisX = viewport.Width * source.light.halfAxisX;
+        const float axisY = viewport.Height * source.light.halfAxisY;
+        const float extent = std::hypot(axisX, axisY);
+        float dx = radius, dy = 0.f, sx = 0.f, sy = radius;
+        float halfLength = radius;
+        if (source.fixture && extent > radius) {
+            // Sample along the tube so a small occluder over its centre
+            // attenuates the light in proportion to the exposed length.
+            halfLength = std::clamp(extent * 0.48f, radius, viewport.Height * 0.033f + radius);
+            dx = axisX * halfLength / extent;
+            dy = axisY * halfLength / extent;
+            sx = -axisY * radius / extent;
+            sy = axisX * radius / extent;
+        }
         struct Vertex { float x, y, z, rhw; DWORD color; };
         const Vertex quad[]{
-            {x - radius, y - radius, z, 1.f, 0xffffffff},
-            {x + radius, y - radius, z, 1.f, 0xffffffff},
-            {x - radius, y + radius, z, 1.f, 0xffffffff},
-            {x + radius, y + radius, z, 1.f, 0xffffffff},
+            {x - dx - sx, y - dy - sy, z, 1.f, 0xffffffff},
+            {x + dx - sx, y + dy - sy, z, 1.f, 0xffffffff},
+            {x - dx + sx, y - dy + sy, z, 1.f, 0xffffffff},
+            {x + dx + sx, y + dy + sy, z, 1.f, 0xffffffff},
         };
         if (FAILED(entry.query->Issue(D3DISSUE_BEGIN))) return;
         const HRESULT drawn = device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
         const HRESULT ended = entry.query->Issue(D3DISSUE_END);
         if (FAILED(drawn) || FAILED(ended)) { entry.query.Reset(); return; }
         entry.candidate = source;
-        entry.samplesExpected = 4.f * radius * radius * (multisampling >= 2 ? unsigned(multisampling) : 1u);
+        entry.samplesExpected = 4.f * radius * halfLength * (multisampling >= 2 ? unsigned(multisampling) : 1u);
         entry.visible = 0.f;
         entry.received = false;
         ++batch.count;
@@ -330,7 +439,7 @@ private:
 LensVisibility& lensVisibility = *new LensVisibility;
 
 void AddTunnelFixtures(const std::uint8_t* view) {
-    if (!tunnelFixturesAvailable) return;
+    if (!unlimited_solar::tunnelLightsReady) return;
     const auto* camera = *reinterpret_cast<const std::uint8_t* const*>(view + 0x40);
     if (!camera) return;
     const auto& eye = *reinterpret_cast<const float (*)[3]>(camera + 0x40);
@@ -370,8 +479,8 @@ void AddTunnelFixtures(const std::uint8_t* view) {
 
 void __fastcall CollectNativeLight(void* view, void*, const std::uint8_t* polygon,
                                    void* texture, const D3DMATRIX* transform, unsigned flags, unsigned pass) {
-    if (lensFlareEnabled && nativeLensSourcesInstalled && view && polygon &&
-        GetCurrentThreadId() == displayDeviceThread && !nativeEmitter.reflection &&
+    if ((lensFlareEnabled || unlimited_solar::Loaded()) && nativeLensSourcesInstalled && view && polygon &&
+        GetCurrentThreadId() == displayDeviceThread &&
         GameValue<unsigned>(gameFlowStateRva) == 6 &&
         *reinterpret_cast<const unsigned*>(static_cast<const std::uint8_t*>(view) + 4) == 1) {
         float center[3]{};
@@ -382,56 +491,83 @@ void __fastcall CollectNativeLight(void* view, void*, const std::uint8_t* polygo
         const auto* color = polygon + 0x80;
         const float alpha = color[3] / 255.f;
         // The signed type byte is at +0x2c in the 0x30-byte eLightFlare record.
-        const auto profile = nativeEmitter.light ? SelectEmitterProfile(nativeEmitter.light[0x2c], nativeEmitter.world)
-                                                  : EmitterProfile::Point;
+        // Mode 2 is the native reflected-light draw. Its depth and visible
+        // brightness are checked independently of the originating lamp.
+        const auto profile = nativeEmitter.reflection ? EmitterProfile::Reflected :
+            nativeEmitter.light ? SelectEmitterProfile(nativeEmitter.light[0x2c], nativeEmitter.world) :
+                                  EmitterProfile::Point;
         float radius = 0.025f, intensity = 0.75f;
         switch (profile) {
         case EmitterProfile::Headlamp: radius = 0.027f; intensity = 1.06f; break;
         case EmitterProfile::Signal: radius = 0.017f; intensity = 0.62f; break;
         case EmitterProfile::Beacon: radius = 0.020f; intensity = 1.16f; break;
         case EmitterProfile::Fixture: radius = 0.028f; intensity = 0.92f; break;
+        case EmitterProfile::Bulb: radius = 0.025f; intensity = 0.96f; break;
+        case EmitterProfile::Reflected: radius = 0.017f; intensity = 0.52f; break;
         default: break;
         }
         LensCandidate source{{0.f, 0.f, intensity * alpha, radius,
                               color[0] / 255.f, color[1] / 255.f, color[2] / 255.f, float(profile)}, 0.f, false};
         source.emitter = nativeEmitter.light;
-        const float minimumAlpha = nativeEmitter.light ? 0.12f : 0.22f;
+        const float minimumAlpha = nativeEmitter.reflection ? 0.34f : nativeEmitter.light ? 0.12f : 0.22f;
         if (alpha >= minimumAlpha && std::max({color[0], color[1], color[2]}) >= 96 &&
-            transform == &GameValue<D3DMATRIX>(0x587ab0) && ProjectLensSource(view, center, source)) {
-            // The stock world renderer reads eCamera position from this eView slot.
-            const auto* camera = *reinterpret_cast<const std::uint8_t* const*>(
-                static_cast<const std::uint8_t*>(view) + 0x40);
-            const auto* eye = camera ? reinterpret_cast<const float (*)[3]>(camera + 0x40) : nullptr;
-            const float attenuation = eye ? LocalFlareFalloff(DistanceSquared(center, *eye)) : 0.f;
-            if (attenuation > 0.f) {
-                source.light.strength *= attenuation;
-                source.light.radius *= 0.6f + attenuation * 0.4f;
-                lensVisibility.AddLamp(source);
+            transform == &GameValue<D3DMATRIX>(0x587ab0)) {
+            const auto slot=unlimited_split_screen::CameraSlot();
+            if (slot<unlimited_solar::vehicleEmitters.size() && nativeEmitter.light && !nativeEmitter.reflection &&
+                (nativeEmitter.world || profile==EmitterProfile::Beacon || profile==EmitterProfile::Headlamp)) {
+                unlimited_solar::vehicleEmitters[slot].Add(GameValue<DWORD>(0x582b78),
+                    {center[0],center[1],center[2]}, {color[0]/255.f,color[1]/255.f,color[2]/255.f},
+                    intensity*alpha,profile==EmitterProfile::Headlamp);
+            }
+            if(lensFlareEnabled && ProjectLensSource(view, center, source)) {
+                // The stock world renderer reads eCamera position from this eView slot.
+                const auto* camera = *reinterpret_cast<const std::uint8_t* const*>(
+                    static_cast<const std::uint8_t*>(view) + 0x40);
+                const auto* eye = camera ? reinterpret_cast<const float (*)[3]>(camera + 0x40) : nullptr;
+                const float attenuation = eye ? LocalFlareFalloff(DistanceSquared(center, *eye)) : 0.f;
+                if (attenuation > 0.f) {
+                    source.light.strength *= attenuation;
+                    source.light.radius *= 0.6f + attenuation * 0.4f;
+                    lensVisibility.AddLamp(source);
+                }
             }
         }
     }
     GameFunction<NativeFlarePolygon>(0x2be750)(view, polygon, texture, transform, flags, pass);
 }
 
+bool ProjectSolarEmitter(const std::uint8_t* view, LensCandidate& sun) {
+    const auto* atmosphere = GameValue<const std::uint8_t*>(0x5b392c);
+    sun = {{0.f, 0.f, 1.74f, 0.043f, 1.f, 0.92f, 0.71f, float(EmitterProfile::Sun)}, 0.f, true};
+    if (!atmosphere) return false;
+    const auto& location = *reinterpret_cast<const float (*)[3]>(atmosphere + 0x170);
+    const auto* projection = LensViewProjection(view);
+    if (!projection || !ProjectLensPosition(*projection, location, sun) ||
+        sun.light.x < -0.095f || sun.light.x > 1.095f ||
+        sun.light.y < -0.095f || sun.light.y > 1.095f) return false;
+    const auto* camera = *reinterpret_cast<const std::uint8_t* const*>(view + 0x40);
+    if (camera) {
+        const auto& eye = *reinterpret_cast<const float (*)[3]>(camera + 0x40);
+        if (unlimited_solar::BlocksVisibleSun(unlimited_solar::ReadPoint(eye),unlimited_solar::ReadPoint(location)))
+            return false;
+        const float distance = std::sqrt(DistanceSquared(location, eye));
+        if (std::isfinite(distance) && distance > 1.f)
+            sun.light.elevation = std::clamp((location[2] - eye[2]) / distance, -1.f, 1.f);
+    }
+    return true;
+}
+
 void SampleCameraEmitters(IDirect3DSurface9* preferredDepth = nullptr) {
     const auto* view = &GameValue<const std::uint8_t>(0x519650);
-    const auto* atmosphere = GameValue<const std::uint8_t*>(0x5b392c);
     movie_pass::Com<IDirect3DSurface9> depth;
     if (!preferredDepth) trackedDevice->GetDepthStencilSurface(depth.Put());
     auto* sceneDepth = preferredDepth ? preferredDepth : depth.Get();
-    LensCandidate sun{{0.f, 0.f, 1.30f, 0.040f, 1.f, 0.92f, 0.71f, float(EmitterProfile::Sun)}, 0.f, true};
-    const auto* location = atmosphere ? reinterpret_cast<const float (*)[3]>(atmosphere + 0x170) : nullptr;
-    const float sunlight = atmosphere ? *reinterpret_cast<const float*>(atmosphere + 0x160) : 0.f;
-    const bool sunInView = sunlight > 0.f && std::isfinite(sunlight) && location &&
-                           ProjectLensSource(view, *location, sun);
-    if (sunInView) {
-        const float sunExposure = std::clamp((sunlight - 0.02f) / 0.33f, 0.f, 1.f);
-        sun.light.strength *= sunExposure * (2.f - sunExposure);
-    }
+    LensCandidate sun{};
+    const bool sunInView = ProjectSolarEmitter(view, sun);
     AddTunnelFixtures(view);
     lensVisibility.sampledForView = sceneDepth != nullptr;
     lensVisibility.Update(trackedDevice, sceneDepth, sunInView ? &sun : nullptr,
-                          unlimited_split_screen::CameraSlot());
+                          unlimited_split_screen::CameraSlot(), LensViewProjection(view));
 }
 
 void __cdecl SampleWorld360BeforeResolve() {
@@ -446,11 +582,42 @@ void __cdecl SampleWorld360BeforeResolve() {
     mwWorld360BloomMultiplier = savedMultiplier;
 }
 
-void __fastcall SamplePCBeforeSun(void* sun, void*, void* view) {
-    if (lensFlareEnabled && trackedDevice && GetCurrentThreadId() == displayDeviceThread &&
-        GameValue<unsigned>(gameFlowStateRva) == 6)
-        SampleCameraEmitters();
-    GameFunction<NativeSunPass>(0x2d04e0)(sun, view);
+void __fastcall TrackGameSun(void* nativeSun, void*, void* view) {
+    const bool gameplay = lensFlareEnabled && trackedDevice && GetCurrentThreadId() == displayDeviceThread &&
+                          GameValue<unsigned>(gameFlowStateRva) == 6;
+    if (gameplay && !world360SceneDepth && !lensVisibility.sampledForView) SampleCameraEmitters();
+    GameFunction<NativeSunPass>(0x2d04e0)(nativeSun, view);
+    if (!gameplay) return;
+
+    // This value belongs to the native sprite query. Read it after the stock
+    // pass updates it, and consume it later, when the resolved camera is ready.
+    const auto* stock = static_cast<const std::uint8_t*>(nativeSun);
+    nativeSolarCoverage = 0.f;
+    nativeSolarObservedAt = GetTickCount64();
+    if (stock && *reinterpret_cast<const unsigned*>(stock + 4) && stock[0x10]) {
+        const float visible = *reinterpret_cast<const float*>(stock + 0x18);
+        if (std::isfinite(visible)) nativeSolarCoverage = std::clamp(visible, 0.f, 1.f);
+    }
+}
+
+bool CameraSolarFlare(optical_effects::LightSource& output) {
+    LensCandidate sun{};
+    const auto* view = &GameValue<const std::uint8_t>(0x519650);
+    if (!ProjectSolarEmitter(view, sun)) return false;
+    const auto now = GetTickCount64();
+    auto& light = sun.light;
+    light.coverage = 0.f;
+    const auto& observed = lensVisibility.solarObservation;
+    if (lensVisibility.solarObservedAt && now - lensVisibility.solarObservedAt < 75 &&
+        std::hypot(observed.x - light.x, observed.y - light.y) < 0.044f) {
+        light.coverage = observed.coverage;
+        light.motionX = observed.motionX;
+        light.motionY = observed.motionY;
+    }
+    if (nativeSolarObservedAt && now - nativeSolarObservedAt < 75)
+        light.nativeSunCoverage = nativeSolarCoverage;
+    output = light;
+    return true;
 }
 
 void InstallNativeLensSources(std::uintptr_t renderer) {
@@ -458,12 +625,12 @@ void InstallNativeLensSources(std::uintptr_t renderer) {
     if (nativeLensSourcesInstalled) {
         for (const auto site : {0x105f38u, 0x1078bcu, 0x343235u})
             RedirectCall(site, 0x105380, reinterpret_cast<std::uintptr_t>(&DrawTrackedEmitter));
-        tunnelFixturesAvailable = unlimited_console::openGameFile &&
-            unlimited_console::MatchConsoleAsset("TRACKS\\L2RA.BUN", 1413824, 0x75079449);
-        if (tunnelFixturesAvailable) {
-            if (LogFile log; log.file) std::fprintf(log.file, "Lens Flare: %zu Rockport tunnel luminaires\n",
-                                                   std::size(tunnelFixtures));
-        }
+    }
+    unlimited_solar::tunnelLightsReady = unlimited_console::openGameFile &&
+        unlimited_console::MatchConsoleAsset("TRACKS\\L2RA.BUN", 1413824, 0x75079449);
+    if (unlimited_solar::tunnelLightsReady) {
+        if (LogFile log; log.file) std::fprintf(log.file, "Lens Flare: %zu Rockport tunnel luminaires\n",
+                                                std::size(tunnelFixtures));
     }
     if (renderer) {
         const auto component = renderer - reinterpret_cast<std::uintptr_t>(engine);
@@ -474,9 +641,9 @@ void InstallNativeLensSources(std::uintptr_t renderer) {
             InstallWorld360BloomScale(renderer, component)) {
             if (LogFile log; log.file) std::fprintf(log.file, "Bloom: World360 glare control enabled\n");
         }
-    } else {
-        RedirectCall(0x2df585, 0x2d04e0, reinterpret_cast<std::uintptr_t>(&SamplePCBeforeSun));
     }
+    solarRenderInstalled = RedirectCall(0x2df585, 0x2d04e0, reinterpret_cast<std::uintptr_t>(&TrackGameSun));
+    if (LogFile log; log.file) std::fprintf(log.file, "Lens Flare: native sun tracking=%u\n", solarRenderInstalled);
 }
 
 } // namespace

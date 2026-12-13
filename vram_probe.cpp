@@ -10,17 +10,30 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <new>
 #include "nfs_controller.hpp"
+#include "nfs_frame_pacing.hpp"
 #include "nfs_discx.hpp"
 #include "nfs_rumble.hpp"
 #include "nfs_pad_prompts.hpp"
 #include "renderer-lab/scene_hud_d3d12.hpp"
+#include "renderer-lab/native_optics_d3d12.hpp"
 #include "renderer-lab/frame_present.hpp"
 #include "renderer-lab/optical_effects_d3d9.hpp"
+#include "renderer-lab/material_occlusion_d3d9.hpp"
+#include "renderer-lab/ambient_occlusion_bridge.hpp"
+#include "renderer-lab/ambient_occlusion_d3d12.hpp"
 #include "nfs_window_mode.hpp"
 #include "third-party/split-screen/integration.hpp"
 #include "nfs_settings.hpp"
+#include "nfs_gpu_selection.hpp"
+#include "nfs_performance.hpp"
+#ifdef UNLIMITED_STRICT_BOOT12
+#include "renderer-lab/native_boot12.hpp"
+#include "renderer-lab/native_frontend11.hpp"
+#include "renderer-lab/native_frontend_vk.hpp"
+#endif
 
 namespace {
 constexpr std::uint64_t MiB = 1024 * 1024;
@@ -54,6 +67,12 @@ bool resettingDevice = false;
 bool displayResetDeferred = false;
 bool presentationSuspended = false;
 bool windowModePending = false;
+bool borderlessRecovery = false;
+bool displayHasPresented = false;
+ULONGLONG displayReadySince = 0;
+ULONGLONG nextDisplayRetry = 0;
+void (__cdecl* releaseWorldDisplayBindings)() = nullptr;
+void (__cdecl* restoreWorldDisplayBindings)() = nullptr;
 DWORD displayDeviceThread = 0;
 bool frameStatistics = false;
 std::atomic<unsigned> lastFrameApi{0};
@@ -64,6 +83,13 @@ HMODULE engine;
 LARGE_INTEGER frequency{};
 wchar_t logPath[MAX_PATH]{};
 wchar_t settingsPath[MAX_PATH]{};
+wchar_t gpuSettingsPath[MAX_PATH]{}, gpuExecutablePath[MAX_PATH]{};
+auto& gpuChoices = *new std::vector<unlimited_gpu::Choice>;
+auto& gpuRequested = *new std::wstring;
+auto& gpuAtStartup = *new std::wstring;
+UINT requestedGpuOrdinal = unlimited_gpu::noOrdinal;
+bool gpuMatched = false;
+constexpr std::uintptr_t graphicsOrdinal = 0x582c14;
 constexpr unsigned automaticFrameLimit = UINT_MAX;
 constexpr unsigned frameLimits[] = {30, 40, 60, 70, 90, 144, 0, automaticFrameLimit};
 constexpr const char* frameLimitLabels[] = {"30", "40", "60", "70", "90", "144"};
@@ -71,6 +97,9 @@ constexpr std::size_t unlimitedIndex = std::size(frameLimits) - 2;
 constexpr std::size_t automaticIndex = std::size(frameLimits) - 1;
 std::size_t frameLimitIndex = automaticIndex;
 unsigned availableThreads = 0;
+bool lightweightRendering = false;
+constexpr std::uintptr_t shadowSetting = 0x501830;
+bool consoleShadowAngleActive = false;
 
 unsigned AvailableGameThreads() {
     DWORD_PTR process = 0, system = 0;
@@ -89,15 +118,18 @@ bool LowThreadBudget() {
 }
 
 unsigned EffectiveFrameLimit() {
-    return frameLimitIndex == automaticIndex ? (LowThreadBudget() ? 60 : 0) : frameLimits[frameLimitIndex];
+    return frameLimitIndex == automaticIndex ? (lightweightRendering || LowThreadBudget() ? 60 : 0) :
+                                              frameLimits[frameLimitIndex];
 }
 unsigned simulationRate = 60;
 bool shadowHookInstalled = false;
 bool aspectHookInstalled = false;
 bool renderPoolsExpanded = false;
+bool vehicleStreamingExpanded = false;
 bool reflectionQualityInstalled = false;
 int lastReflectionQuality = -1;
 bool languageBootstrapInstalled = false;
+bool splitScreenInstalled = false;
 int lastShadowSetting = -1;
 constexpr unsigned movieApis[] = {9, 11, 12, 13};
 constexpr const wchar_t* movieApiValues[] = {L"9", L"11", L"12", L"13"};
@@ -133,6 +165,24 @@ IDirect3D9* SystemFactory(UINT sdkVersion) {
     const auto library = SystemD3D9();
     static const auto create = library ? reinterpret_cast<Create9>(GetProcAddress(library, "Direct3DCreate9")) : nullptr;
     return create ? create(sdkVersion) : nullptr;
+}
+
+void LoadGraphicsAdapters(IDirect3D9* factory) {
+    const DWORD length = GetModuleFileNameW(nullptr, gpuExecutablePath, std::size(gpuExecutablePath));
+    if (!length || length >= std::size(gpuExecutablePath) ||
+        !unlimited_settings::UserFile(gpuSettingsPath, L"Video")) return;
+    wchar_t saved[256]{};
+    GetPrivateProfileStringW(L"Graphics", unlimited_gpu::setting, L"", saved, std::size(saved), gpuSettingsPath);
+    gpuAtStartup = gpuRequested = saved;
+    static const auto dxgi = LoadSystemLibrary(L"dxgi.dll");
+    gpuChoices = unlimited_gpu::Catalog(factory, dxgi);
+    LogFile log;
+    for (const auto& gpu : gpuChoices) {
+        if (log.file)
+            std::fprintf(log.file, "Graphics adapter available: %ls id=%ls direct=%u windows=%u\n",
+                         gpu.name.c_str(), gpu.key.c_str(), gpu.ordinal != unlimited_gpu::noOrdinal, !gpu.windowsFields.empty());
+        if (gpu.key == gpuAtStartup) requestedGpuOrdinal = gpu.ordinal;
+    }
 }
 
 bool IsTrackedBuild(HMODULE module) {
@@ -428,6 +478,7 @@ bool SelectWindowMode(unlimited_display::Mode mode) {
 #include "nfs_visual.hpp"
 #include "nfs_console_assets.hpp"
 #include "nfs_movies.hpp"
+#include "nfs_solar_scene.hpp"
 #include "nfs_scene_shadow.hpp"
 
 namespace {
@@ -447,10 +498,10 @@ void SetOptionText(std::uint8_t* option, const char* title, const char* value) {
 void __fastcall DrawFrameLimit(std::uint8_t* option) {
     const bool spanish = GameValue<int>(0x4f41c0) == 4;
     const char* label = frameLimitIndex == automaticIndex
-        ? (spanish ? u8"Automático" : "Automatic")
-        : frameLimitIndex == unlimitedIndex ? (spanish ? u8"Sin límite" : "Unlimited")
+        ? (spanish ? u8"AutomÃƒÂ¡tico" : "Automatic")
+        : frameLimitIndex == unlimitedIndex ? (spanish ? u8"Sin lÃƒÂ­mite" : "Unlimited")
                                             : frameLimitLabels[frameLimitIndex];
-    SetOptionText(option, spanish ? u8"Límite de FPS" : "Frame limit", label);
+    SetOptionText(option, spanish ? u8"LÃƒÂ­mite de FPS" : "Frame limit", label);
 }
 
 void __fastcall ChangeFrameLimit(std::uint8_t* option, void*, const char*, std::int32_t message) {
@@ -548,18 +599,70 @@ void __fastcall ChangeNativePassOption(std::uint8_t* option, void*, const char*,
     DrawNativePassOption(option);
 }
 
+auto FindGraphicsChoice(const std::wstring& key) {
+    return std::find_if(gpuChoices.begin(), gpuChoices.end(), [&](const auto& gpu) { return key == gpu.key; });
+}
+
+void __fastcall DrawGraphicsAdapter(std::uint8_t* option) {
+    const bool spanish = GameValue<int>(0x4f41c0) == 4;
+    const auto choice = FindGraphicsChoice(gpuRequested);
+    const char* title = spanish ? u8"Tarjeta grÃƒÂ¡fica" : "Graphics card";
+    if (gpuRequested != gpuAtStartup) title = spanish ? "GPU (reiniciar)" : "GPU (restart)";
+    else if (!gpuAtStartup.empty() && !gpuMatched) title = spanish ? "GPU (alternativa)" : "GPU (fallback)";
+
+    char name[96]{};
+    const char* value = spanish ? u8"AutomÃƒÂ¡tica" : "Automatic";
+    if (choice != gpuChoices.end()) {
+        std::wstring shortName = choice->name;
+        for (const std::wstring_view prefix : {L"NVIDIA ", L"AMD "}) {
+            if (shortName.compare(0, prefix.size(), prefix) == 0) shortName.erase(0, prefix.size());
+        }
+        const std::wstring_view laptop = L" Laptop GPU";
+        if (shortName.size() >= laptop.size() &&
+            shortName.compare(shortName.size() - laptop.size(), laptop.size(), laptop) == 0)
+            shortName.resize(shortName.size() - laptop.size());
+        unsigned identical = 0, number = 0;
+        for (auto it = gpuChoices.begin(); it != gpuChoices.end(); ++it) {
+            if (it->name != choice->name) continue;
+            ++identical;
+            if (it == choice) number = identical;
+        }
+        if (identical > 1) shortName += L" (" + std::to_wstring(number) + L")";
+        if (WideCharToMultiByte(CP_UTF8, 0, shortName.c_str(), -1, name, sizeof(name), nullptr, nullptr))
+            value = name;
+    }
+    SetOptionText(option, title, value);
+}
+
+void __fastcall ChangeGraphicsAdapter(std::uint8_t* option, void*, const char*, std::int32_t message) {
+    constexpr std::int32_t left = -1860157282, right = -1248388111;
+    if (message != left && message != right) return;
+    const auto current = FindGraphicsChoice(gpuRequested);
+    const auto index = current == gpuChoices.end() ? 0u : std::size_t(current - gpuChoices.begin()) + 1;
+    const auto count = gpuChoices.size() + 1;
+    const auto next = (index + (message == right ? 1 : count - 1)) % count;
+    const auto* choice = next ? &gpuChoices[next - 1] : nullptr;
+    const bool saved = unlimited_gpu::SaveChoice(gpuSettingsPath, gpuExecutablePath, choice, gpuRequested);
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Graphics adapter selection: %ls saved=%u\n", choice ? choice->key.c_str() : L"automatic", saved);
+    if (!saved) return;
+    gpuRequested = choice ? choice->key : L"";
+    option[0x2a] = 1;
+    DrawGraphicsAdapter(option);
+}
+
 struct WindowModeLabels { const char *title, *exclusive, *windowed, *borderless; };
 WindowModeLabels WindowLabels(int language) {
     switch(language) {
-    case 1: return {u8"Mode d’affichage",u8"Plein écran",u8"Fenêtré","Sans bordure"};
+    case 1: return {u8"Mode dÃ¢â‚¬â„¢affichage",u8"Plein ÃƒÂ©cran",u8"FenÃƒÂªtrÃƒÂ©","Sans bordure"};
     case 2: return {"Anzeigemodus","Vollbild","Fenster","Randlos"};
-    case 3: return {"Modalità schermo","Schermo intero","Finestra","Senza bordi"};
+    case 3: return {"ModalitÃƒÂ  schermo","Schermo intero","Finestra","Senza bordi"};
     case 4: return {"Modo de pantalla","Pantalla completa","Ventana","Sin bordes"};
     case 5: return {"Schermmodus","Volledig scherm","Venster","Randloos"};
-    case 6: return {u8"Skärmläge",u8"Helskärm",u8"Fönster","Utan kant"};
-    case 7: return {u8"Skærmtilstand",u8"Fuld skærm","Vindue","Uden kant"};
-    case 12: return {u8"Tryb ekranu",u8"PeÅ‚ny ekran","Okno","Bez ramek"};
-    case 13: return {u8"Näyttötila",u8"Koko näyttö","Ikkuna","Reunaton"};
+    case 6: return {u8"SkÃƒÂ¤rmlÃƒÂ¤ge",u8"HelskÃƒÂ¤rm",u8"FÃƒÂ¶nster","Utan kant"};
+    case 7: return {u8"SkÃƒÂ¦rmtilstand",u8"Fuld skÃƒÂ¦rm","Vindue","Uden kant"};
+    case 12: return {u8"Tryb ekranu",u8"PeÃƒâ€¦Ã¢â‚¬Å¡ny ekran","Okno","Bez ramek"};
+    case 13: return {u8"NÃƒÂ¤yttÃƒÂ¶tila",u8"Koko nÃƒÂ¤yttÃƒÂ¶","Ikkuna","Reunaton"};
     default: return {"Display mode","Fullscreen","Windowed","Borderless"};
     }
 }
@@ -587,31 +690,184 @@ void __fastcall ChangeWindowMode(std::uint8_t* option, void*, const char*, std::
 
 bool nativeShadowComparison = false;
 #include "nfs_textures.hpp"
+#include "nfs_material_occlusion.hpp"
+#include "nfs_ambient_occlusion.hpp"
 #include "nfs_video_options.hpp"
 #include "nfs_lens_sources.hpp"
 
 optical_effects::Pass& opticalPass = *new optical_effects::Pass;
+optical_effects::native::GameOptics& nativeOptics = *new optical_effects::native::GameOptics;
+std::atomic<unsigned long long> nativeOpticsFrames{}, fallbackOpticsFrames{};
+struct NitrousCameraState {
+    const void* vehicleEngine{};
+    ULONGLONG sampledAt{};
+    float exposure{};
+};
+std::array<NitrousCameraState, 5> nitrousCameras{}; // solo camera, then each split-screen pane
+bool cameraNitrousAvailable = false;
+
+bool HasCameraNitrousTelemetry() {
+    constexpr std::uint8_t getEngine[]{0x8b, 0x49, 0x04, 0x68, 0x20, 0x40, 0x40, 0x00};
+    constexpr std::uint8_t readNitrous[]{0xff, 0x50, 0x20, 0x8b, 0x4f, 0x58, 0x50, 0xff, 0x55, 0x2c};
+    return MatchGameBytes(0xe4a0, getEngine, sizeof(getEngine)) &&
+           MatchGameBytes(0x2ee7b3, readNitrous, sizeof(readNitrous));
+}
+
+float CameraNitrousExposure(unsigned slot) {
+    if (!cameraNitrousAvailable || slot >= nitrousCameras.size()) return 0.f;
+    auto& state = nitrousCameras[slot];
+    void* vehicleEngine = nullptr;
+    if (void* vehicle = unlimited_split_screen::CameraVehicle()) {
+        // The feedback code queries the engine interface on the same simulation object.
+        using GetEngine = bool (__thiscall*)(void*, void**);
+        GameFunction<GetEngine>(0xe4a0)(vehicle, &vehicleEngine);
+    }
+    if (!vehicleEngine) {
+        state = {};
+        return 0.f;
+    }
+    auto** engineVtable = *static_cast<void***>(vehicleEngine);
+    using EngineFlag = bool (__thiscall*)(void*);
+    // IEngine exposes HasNOS and IsNOSEngaged in the retail PC vtable.
+    const bool firing = reinterpret_cast<EngineFlag>(engineVtable[11])(vehicleEngine) &&
+                        reinterpret_cast<EngineFlag>(engineVtable[8])(vehicleEngine);
+    const auto now = GetTickCount64();
+    const auto elapsed = now - state.sampledAt;
+    if (state.vehicleEngine != vehicleEngine || elapsed > 250) {
+        state = {vehicleEngine, now, 0.f};
+    } else {
+        state.sampledAt = now;
+        state.exposure = camera_treatment::NitrousExposure(state.exposure, firing, elapsed * 0.001f);
+    }
+    return state.exposure;
+}
+
+void ResetCameraOptics() {
+    opticalPass.Reset();
+    nativeOptics.Reset();
+    nitrousCameras = {};
+}
 void (__cdecl* drawWorld360Rearview)() = nullptr;
+
+bool UsesLegacyConsoleGrade() {
+    return drawWorld360Rearview && PostEffectEnabled(VideoEffect::Filters);
+}
+
 bool opticsComposedForView = false;
+bool replaceStockMotionBlur = false;
+
+bool CanDrawSceneEffects() {
+    return trackedDevice && GetCurrentThreadId() == displayDeviceThread &&
+           GameValue<unsigned>(gameFlowStateRva) == 6;
+}
+
+bool CanDrawCameraTreatment() {
+    return opticalEffectsInstalled && CanDrawSceneEffects();
+}
+
+void __cdecl DrawStockMotionWhenNeeded() {
+    // The original pass remains available if the camera processing path cannot run.
+    if (!CanDrawCameraTreatment() || !opticalPass.CanRun(trackedDevice))
+        GameFunction<void (__cdecl*)()>(0x2dbb20)();
+}
+
+namespace {
+unsigned MotionBlurStrength() {
+    return replaceStockMotionBlur && PostEffectEnabled(VideoEffect::Blur) ? blurStrength : 0;
+}
+}
+
+camera_treatment::Settings ActiveCameraTreatment(const D3DMATRIX* camera) {
+    // eView's camera provides the same velocity read by the retail blur pass.
+    const auto* nativeCamera = GameValue<const std::uint8_t*>(0x519690);
+    const auto* velocity = nativeCamera ? reinterpret_cast<const float*>(nativeCamera + 0x200) : nullptr;
+    const unsigned intensity = MotionBlurStrength();
+    const auto profile = ActiveColorProfile();
+    const bool observeNitrous = chromaticAberrationEnabled || intensity > 0;
+    if (!observeNitrous) nitrousCameras = {};
+    const float exposure = observeNitrous ? CameraNitrousExposure(unlimited_split_screen::CameraSlot()) : 0.f;
+    auto settings = camera_treatment::ForCamera(camera, velocity, intensity, profile, chromaticAberrationEnabled, exposure);
+    settings.world360Desaturation = camera_treatment::World360Correction(UsesLegacyConsoleGrade(), profile);
+    return settings;
+}
 
 void DrawCameraOptics() {
+    const bool sceneReady = CanDrawSceneEffects();
+    const auto* camera = sceneReady ? LensViewProjection(&GameValue<const std::uint8_t>(0x519650)) : nullptr;
+    const auto treatment = sceneReady && opticalEffectsInstalled ? ActiveCameraTreatment(camera) : camera_treatment::Settings{};
+    optical_effects::CameraDepth motionDepth{};
+    if (camera) DrawCameraDepthEffects(trackedDevice, camera, treatment.HasMotion() ? &motionDepth : nullptr);
     if (!opticalEffectsInstalled) return;
     static unsigned active = 0;
+    static bool treatmentActive = false;
+    static bool reportedNative = false;
+    static bool reportedFallback = false;
+    static unsigned reportedTreatment = 0;
     const unsigned selection = (bloomEnabled ? 1u : 0u) | (lensFlareEnabled ? 2u : 0u);
-    if (!selection || GameValue<unsigned>(gameFlowStateRva) != 6) {
-        if (active) opticalPass.Reset();
+    if (GameValue<unsigned>(gameFlowStateRva) != 6) {
+        if (active || treatmentActive) ResetCameraOptics();
         active = 0;
-    } else if (trackedDevice && GetCurrentThreadId() == displayDeviceThread) {
+        treatmentActive = false;
+    } else if (sceneReady) {
+        if (!selection && !treatment.Active()) return;
         if (lensFlareEnabled && !lensVisibility.sampledForView) SampleCameraEmitters();
-        const unsigned count = lensFlareEnabled ? lensVisibility.visibleCount : 0;
-        const HRESULT opticalResult = opticalPass.Draw(trackedDevice, bloomEnabled, lensVisibility.visible, count);
+        unsigned count = lensFlareEnabled ? lensVisibility.visibleCount : 0;
+        const bool solar = lensFlareEnabled && solarRenderInstalled && count < optical_effects::maxLightSources &&
+                           CameraSolarFlare(lensVisibility.visible[count]);
+        if (solar) ++count;
+        const auto projection = count ? LensFieldOfView(camera) : optical_effects::CameraProjection{};
+        const bool nativeCandidate = nativePassesActive && (bloomEnabled || count);
+        const HRESULT treatmentResult = nativeCandidate && treatment.Active() ?
+            opticalPass.Draw(trackedDevice, false, nullptr, 0, {}, treatment, motionDepth) : S_FALSE;
+        const bool composedNative = nativeCandidate &&
+            nativeOptics.Draw(trackedDevice, bloomEnabled, lensVisibility.visible, count, projection, nativePassesAtStartup);
+        const HRESULT opticalResult = composedNative ? S_OK :
+            opticalPass.Draw(trackedDevice, bloomEnabled, lensVisibility.visible, count, projection,
+                             treatmentResult == S_OK ? camera_treatment::Settings{} : treatment, motionDepth);
+        const unsigned treatmentMask = (treatment.HasMotion() ? 1u : 0u) | (treatment.contrast > 0.f ? 2u : 0u) |
+                                       (treatment.dispersion > 0.f ? 4u : 0u) | (treatment.nitrous > 0.35f ? 8u : 0u) |
+                                       (treatment.colorProfile == ColorProfile::MrReal ? 16u : 0u) |
+                                       (treatment.world360Desaturation > 0.f ? 32u : 0u);
+        const bool treated = treatmentResult == S_OK || (treatmentMask && !composedNative && opticalResult == S_OK);
+        treatmentActive |= treated;
+        if ((treatmentMask & ~reportedTreatment) && treated) {
+            if (LogFile log; log.file)
+                std::fprintf(log.file,
+                    "Camera treatment: velocity_blur=%u intensity=%d console_color=%u chromatic=%u nitrous=%.2f view=%u mr_real=%u depth_motion=%u world360_chroma=%.2f\n",
+                    !!(treatmentMask & 1), blurStrength, !!(treatmentMask & 2), !!(treatmentMask & 4),
+                    treatment.nitrous, unlimited_split_screen::CameraSlot(), !!(treatmentMask & 16),
+                    treatment.HasMotion() && motionDepth.texture != nullptr, 1.f - treatment.world360Desaturation);
+            reportedTreatment |= treatmentMask;
+        }
+        const unsigned currentApi = composedNative ? nativePassesAtStartup : 9;
+        if (composedNative) ++nativeOpticsFrames;
+        else if (nativePassesActive && opticalResult == S_OK) ++fallbackOpticsFrames;
+        static unsigned reportedSolar = 0;
+        if (solar && opticalResult == S_OK) {
+            const auto& source = lensVisibility.visible[count - 1];
+            const bool nearEdge = std::min({source.x, 1.f - source.x, source.y, 1.f - source.y}) < 0.04f;
+            const unsigned condition = 1u << ((source.elevation < 0.45f ? 2u : 0u) + (nearEdge ? 1u : 0u));
+            if (!(reportedSolar & condition) && std::max(source.coverage, source.nativeSunCoverage) > 0.12f) {
+                if (LogFile log; log.file) std::fprintf(log.file,
+                    "Lens Flare: resolved solar view (%.3f, %.3f) world=%.2f native=%.2f elevation=%.2f\n",
+                    source.x, source.y, source.coverage, source.nativeSunCoverage, source.elevation);
+                reportedSolar |= condition;
+            }
+        }
         lensVisibility.visibleCount = 0;
         lensVisibility.sampledForView = false;
-        if (opticalResult == S_OK && active != selection) {
+        if (opticalResult == S_OK && selection && (active != selection || (composedNative && !reportedNative))) {
             active = selection;
+            reportedNative |= composedNative;
             if (LogFile log; log.file) std::fprintf(log.file,
-                "Optical effects: Bloom=%d LensFlare=%d visible_sources=%u, camera before rearview and HUD\n",
-                bloomEnabled, lensFlareEnabled, count);
+                "Optical effects: Bloom=%d LensFlare=%d visible_sources=%u optics_api=%u, camera before rearview and HUD\n",
+                bloomEnabled, lensFlareEnabled, count, currentApi);
+        }
+        if (opticalResult == S_OK && nativeCandidate && currentApi == 9 && !reportedFallback) {
+            if (LogFile log; log.file) std::fprintf(log.file,
+                "Optical effects: selected=%u fallback reason=%s\n", nativePassesAtStartup,
+                nativeOptics.LastError()[0] ? nativeOptics.LastError() : "camera target or submission unavailable");
+            reportedFallback = true;
         } else if (FAILED(opticalResult)) {
             active = 0;
             if (LogFile log; log.file) std::fprintf(log.file, "Optical effects: renderer unavailable (%08lx)\n", opticalResult);
@@ -652,14 +908,18 @@ bool FitVideoCalibration(const char* package) {
 void __fastcall SetupVideoWithFrameLimit(std::uint8_t* screen, void*) {
     using SetupVideo = void (__thiscall*)(std::uint8_t*);
     GameFunction<SetupVideo>(0x1295f0)(screen);
-    static std::array<void*, 15> apiVtable{}, modeVtable{}, fpsVtable{}, xenonVtable{};
+    static std::array<void*, 15> apiVtable{}, gpuVtable{}, modeVtable{}, fpsVtable{}, xenonVtable{};
     blurIntensityOption = nullptr;
+    colorProfileOption = nullptr;
+    ambientStrengthOption = nullptr;
     const auto page = screen[0x154];
     const bool advanced = page != 0;
     if (page == 2) {
         BuildVideoEffectsPage(screen);
     } else if(advanced) {
         if(settingsPath[0]) AddUnlimitedVideoOption(screen,apiVtable,&ChangeNativePassOption,&DrawNativePassOption);
+        if (!gpuChoices.empty())
+            AddUnlimitedVideoOption(screen, gpuVtable, &ChangeGraphicsAdapter, &DrawGraphicsAdapter);
     } else {
         if(settingsPath[0] && displayResetInstalled) AddUnlimitedVideoOption(screen,modeVtable,&ChangeWindowMode,&DrawWindowMode);
         AddUnlimitedVideoOption(screen,fpsVtable,&ChangeFrameLimit,&DrawFrameLimit);
@@ -685,7 +945,6 @@ bool InstallFrameLimitMenu() {
     return false;
 }
 
-constexpr std::uintptr_t shadowSetting = 0x501830;
 constexpr std::uintptr_t shadowQualityLimit = 0x5018b8;
 constexpr std::array shadowSizes{0u, 1024u, 2048u, 3072u, 4096u};
 constexpr std::uintptr_t openGraphicsOptions = 0x51ca20;
@@ -857,6 +1116,8 @@ void __cdecl ConfigureShadowPath() {
 }
 
 void __cdecl ConfigureDisplayCapabilities() {
+    if (requestedGpuOrdinal != unlimited_gpu::noOrdinal)
+        GameValue<UINT>(graphicsOrdinal) = requestedGpuOrdinal;
     if (aspectHookInstalled) SetUpAspectVideoModes();
     else GameFunction<void (__cdecl*)()>(0x2c1510)();
     // The game has queried D3D caps and will next select the shader variant.
@@ -1203,22 +1464,91 @@ bool InstallReflectionFaceUpload() {
            InstallInlineCall(0x2bf611, lockStart, &UploadReflectionFace);
 }
 
+using ReflectionFaces = std::array<std::uint32_t, 6>;
+constexpr ReflectionFaces allReflectionFaces{1, 1, 1, 1, 1, 1};
+constexpr ReflectionFaces twoReflectionFaces[]{
+    {1, 1, 0, 0, 0, 0}, {0, 0, 1, 1, 0, 0}, {0, 0, 0, 0, 1, 1}
+};
+constexpr ReflectionFaces threeReflectionFaces[]{
+    {1, 0, 1, 0, 1, 0}, {0, 1, 0, 1, 0, 1}
+};
+struct ReflectionView {
+    const std::uint8_t* camera{};
+    std::array<float, 3> position{};
+    std::array<float, 3> forward{};
+    const ReflectionFaces* faces = &allReflectionFaces;
+    std::uint32_t frame{};
+    unsigned quality{};
+    unsigned phase{};
+};
+ReflectionView reflectionView{};
+
+extern "C" __attribute__((used)) const std::uint32_t* __cdecl NfsmwReflectionFaces(const std::uint32_t* retail) {
+    const auto quality = GameValue<unsigned>(0x5017b8);
+    const auto* camera = GameValue<const std::uint8_t*>(0x519690);
+    if (!camera || quality < 1 || quality > 3) return retail;
+    // The splits share the game's cubemap. Refresh it for each driver before reuse.
+    if (GameValue<unsigned>(gameFlowStateRva) != 6 || unlimited_split_screen::RaceActive()) {
+        reflectionView = {};
+        return allReflectionFaces.data();
+    }
+    auto& previous = reflectionView;
+    const auto frame = GameValue<std::uint32_t>(0x582b78);
+    if (previous.camera == camera && previous.frame == frame && previous.quality == quality)
+        return previous.faces->data();
+
+    std::array<float, 3> position{};
+    std::memcpy(position.data(), camera + 0x40, sizeof(position));
+    const float dx = position[0] - previous.position[0], dy = position[1] - previous.position[1];
+    const float dz = position[2] - previous.position[2];
+    const float squaredJump = dx * dx + dy * dy + dz * dz;
+    const auto* viewProjection = LensViewProjection(&GameValue<const std::uint8_t>(0x519650));
+    const std::array<float, 3> forward = viewProjection ?
+        std::array<float, 3>{viewProjection->_14, viewProjection->_24, viewProjection->_34} : std::array<float, 3>{};
+    const auto dot = [](const auto& a, const auto& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const float facing = dot(forward, previous.forward);
+    const float scale = dot(forward, forward) * dot(previous.forward, previous.forward);
+    const bool turned = scale > 0.1f && (facing < 0.f || facing * facing < 0.5f * scale);
+    const bool rebuild = previous.camera != camera || previous.quality != quality ||
+                         frame - previous.frame > 8 || !std::isfinite(squaredJump) || squaredJump > 144.f || turned;
+    const unsigned limit = EffectiveFrameLimit();
+    const float frameTime = GameValue<float>(realFrameTimeRva);
+    const bool fastPresentation = (!limit || limit >= 60u) && frameTime > 0.f && frameTime < 0.034f;
+    const auto* faces = &allReflectionFaces;
+    const unsigned phase = rebuild ? 0 : previous.phase + 1;
+    if (!rebuild) {
+        if (quality == 1 || lightweightRendering) faces = &twoReflectionFaces[phase % std::size(twoReflectionFaces)];
+        else if (quality == 2 || fastPresentation)
+            faces = &threeReflectionFaces[phase % std::size(threeReflectionFaces)];
+    }
+    previous = {camera, position, forward, faces, frame, quality, phase};
+    static unsigned reportedLayouts = 0;
+    if (frameStatistics && faces != &allReflectionFaces && !(reportedLayouts & (1u << quality))) {
+        reportedLayouts |= 1u << quality;
+        if (LogFile log; log.file)
+            std::fprintf(log.file, "Reflections: quality=%u faces_per_frame=%u\n", quality,
+                         quality == 1 || lightweightRendering ? 2u : 3u);
+    }
+    return faces->data();
+}
+
+__attribute__((naked)) void SelectReflectionFaces() {
+    asm(
+        "pushfl\n"
+        "pushal\n"
+        "leal 0x8f9028(,%eax,8), %eax\n"
+        "pushl %eax\n"
+        "call _NfsmwReflectionFaces\n"
+        "addl $4, %esp\n"
+        "movl %eax, 28(%esp)\n"
+        "popal\n"
+        "popfl\n"
+        "ret\n");
+}
+
 bool InstallReflectionRefresh() {
-    constexpr std::uint32_t nativePeriods[] = {6, 4, 1};
-    constexpr std::array<std::uint32_t, 6> firstLow = {1, 0, 0, 0, 0, 0};
-    constexpr std::array<std::uint32_t, 6> firstMedium = {1, 1, 0, 0, 1, 0};
-    constexpr std::array<std::uint32_t, 6> allFaces = {1, 1, 1, 1, 1, 1};
-    constexpr std::uintptr_t periods = 0x4f901c;
-    constexpr std::uintptr_t low = 0x4f9028;
-    constexpr std::uintptr_t medium = low + 6 * sizeof(firstLow);
-    if (!MatchGameBytes(periods, nativePeriods, sizeof(nativePeriods)) ||
-        !MatchGameBytes(low, firstLow.data(), sizeof(firstLow)) ||
-        !MatchGameBytes(medium, firstMedium.data(), sizeof(firstMedium))) return false;
-    std::memcpy(&GameValue<std::uint32_t>(low), allFaces.data(), sizeof(allFaces));
-    std::memcpy(&GameValue<std::uint32_t>(medium), allFaces.data(), sizeof(allFaces));
-    GameValue<std::uint32_t>(periods) = 1;
-    GameValue<std::uint32_t>(periods + 4) = 1;
-    return true;
+    constexpr std::uint8_t nativeFaceSelection[]{0x8d, 0x04, 0xc5, 0x28, 0x90, 0x8f, 0x00};
+    return InstallInlineCall(0x2da549, nativeFaceSelection, &SelectReflectionFaces);
 }
 
 void SelectAdapter(IDirect3D9* d3d, UINT ordinal) {
@@ -1296,52 +1626,7 @@ std::uint32_t GameFlowState() {
     return *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::uint8_t*>(engine) + gameFlowStateRva);
 }
 
-void PaceFrame() {
-    const unsigned frameLimit = EffectiveFrameLimit();
-    static unsigned previousLimit = 0;
-    static LONGLONG next = 0;
-    if (previousLimit != frameLimit) {
-        next = 0;
-        previousLimit = frameLimit;
-    }
-    if (!frameLimit || frequency.QuadPart <= 0) return;
-    constexpr DWORD highResolution = 0x2;
-    static const HANDLE timer = [] {
-        using CreateTimer = HANDLE(WINAPI*)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
-        const auto create = reinterpret_cast<CreateTimer>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
-                                                                         "CreateWaitableTimerExW"));
-        const auto precise = create ? create(nullptr, nullptr, highResolution, TIMER_MODIFY_STATE | SYNCHRONIZE) : nullptr;
-        return precise ? precise : LowThreadBudget() ? CreateWaitableTimerW(nullptr, FALSE, nullptr) : nullptr;
-    }();
-    const LONGLONG interval = (frequency.QuadPart + frameLimit / 2) / frameLimit;
-    LARGE_INTEGER now{};
-    QueryPerformanceCounter(&now);
-    while (now.QuadPart < next) {
-        const LONGLONG remaining = next - now.QuadPart;
-        const LONGLONG microseconds = remaining * 1000000 / frequency.QuadPart;
-        const LONGLONG waitMarginMicroseconds = LowThreadBudget() ? 0 : 400;
-        if (microseconds > waitMarginMicroseconds + 60 && timer) {
-            LARGE_INTEGER due{};
-            due.QuadPart = -(microseconds - waitMarginMicroseconds) * 10;
-            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
-                WaitForSingleObject(timer, INFINITE);
-            } else if (microseconds > 4000) {
-                Sleep(1);
-            }
-        } else if (microseconds > 4000) {
-            Sleep(1);
-        } else if (LowThreadBudget()) {
-            SwitchToThread();
-        } else {
-            YieldProcessor();
-        }
-        QueryPerformanceCounter(&now);
-    }
-    // Preserve the steady cadence after small scheduling delays. Restart the
-    // schedule after longer stalls instead of presenting a burst to catch up.
-    if (now.QuadPart - next > interval / 11) next = now.QuadPart;
-    next += interval;
-}
+unlimited_pacing::FramePacer framePacer;
 
 D3DPRESENT_PARAMETERS SceneTargetParameters(const D3DPRESENT_PARAMETERS& requested) {
     auto target = requested;
@@ -1351,15 +1636,22 @@ D3DPRESENT_PARAMETERS SceneTargetParameters(const D3DPRESENT_PARAMETERS& request
     return target;
 }
 
-D3DPRESENT_PARAMETERS PrepareDisplay(HWND window,const D3DPRESENT_PARAMETERS& requested) {
+unlimited_display::Mode EffectiveWindowMode() {
+    return borderlessRecovery ? unlimited_display::Mode::Borderless : requestedWindowMode;
+}
+
+D3DPRESENT_PARAMETERS PrepareDisplay(HWND window,const D3DPRESENT_PARAMETERS& requested, HMONITOR monitor = nullptr) {
     if (!displayResetInstalled) return requested;
-    GameValue<BOOL>(0x582bf0)=requestedWindowMode!=unlimited_display::Mode::Exclusive;
-    auto intent=unlimited_display::ForMode(requested,requestedWindowMode);
+    const auto mode = EffectiveWindowMode();
+    GameValue<BOOL>(0x582bf0)=mode!=unlimited_display::Mode::Exclusive;
+    auto intent=unlimited_display::ForMode(requested,mode);
     if (!window) return intent;
-    if (!displayHost.Apply(window,requestedWindowMode,intent.BackBufferWidth,intent.BackBufferHeight)) return intent;
+    // D3D owns the exclusive HWND until it has reacquired the mode.
+    if (!(presentationSuspended && mode == unlimited_display::Mode::Exclusive) &&
+        !displayHost.Apply(window,mode,intent.BackBufferWidth,intent.BackBufferHeight,monitor)) return intent;
     GetWindowRect(window,&GameValue<RECT>(0x53daa4));
     GetClientRect(window,&GameValue<RECT>(0x53cad0));
-    if (requestedWindowMode==unlimited_display::Mode::Borderless) {
+    if (mode==unlimited_display::Mode::Borderless) {
         RECT bounds{};
         if (GetClientRect(window,&bounds) && bounds.right>0 && bounds.bottom>0) {
             // Keep the chosen resolution as the pixel budget. The game's
@@ -1400,6 +1692,18 @@ HWND DisplayWindow() {
     return requestedDisplay.hDeviceWindow ? requestedDisplay.hDeviceWindow : gameFocusWindow;
 }
 
+void RestoreDesktopWindowStyle() {
+    if (!displayResetInstalled || requestedWindowMode != unlimited_display::Mode::Windowed) return;
+    const auto window = DisplayWindow();
+    constexpr LONG_PTR frame = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    if (!window || IsIconic(window) || (GetWindowLongPtrW(window, GWL_STYLE) & frame) == frame) return;
+    // The stock startup reapplies WS_VISIBLE after creating the D3D device.
+    if (displayHost.Apply(window, requestedWindowMode, requestedDisplay.BackBufferWidth, requestedDisplay.BackBufferHeight)) {
+        GetWindowRect(window, &GameValue<RECT>(0x53daa4));
+        GetClientRect(window, &GameValue<RECT>(0x53cad0));
+    }
+}
+
 bool DisplayWindowReady(HWND window) {
     RECT client{};
     if (!window || IsIconic(window) || !GetClientRect(window, &client) ||
@@ -1429,15 +1733,29 @@ HRESULT __cdecl RebuildGameDisplay() {
         resettingDevice || displayHost.Applying()) return D3DERR_DEVICELOST;
     DisplayOperation operation(rebuildingDisplay);
     const auto ready = trackedDevice->TestCooperativeLevel();
-    if (!DisplayWindowReady(DisplayWindow()) || (ready != D3D_OK && ready != D3DERR_DEVICENOTRESET)) {
+    const bool leavingExclusive = borderlessRecovery && !requestedDisplay.Windowed;
+    if (!DisplayWindowReady(DisplayWindow()) ||
+        (ready != D3D_OK && ready != D3DERR_DEVICENOTRESET &&
+         !(leavingExclusive && ready == D3DERR_DEVICELOST))) {
         if (!displayResetDeferred) {
             if (LogFile log; log.file) std::fputs("Display recovery: deferred while the device or window is unavailable\n", log.file);
         }
         displayResetDeferred = true;
         return D3DERR_DEVICELOST;
     }
+    const auto time = GetTickCount64();
+    if (nextDisplayRetry && time < nextDisplayRetry) return D3DERR_DEVICELOST;
+    unlimited_split_screen::ReleaseDisplayResources();
+    if (releaseWorldDisplayBindings) releaseWorldDisplayBindings();
     const auto result = RunOriginalDisplayRebuild();
-    if (SUCCEEDED(result)) displayResetDeferred = false;
+    if (SUCCEEDED(result) && restoreWorldDisplayBindings) restoreWorldDisplayBindings();
+    displayResetDeferred = FAILED(result);
+    nextDisplayRetry = displayResetDeferred ? time + 350 : 0;
+    if (presentationSuspended || FAILED(result)) {
+        if (LogFile log; log.file) std::fprintf(log.file,
+            "Display recovery: rebuild cooperative=%08lx result=%08lx windowed=%d\n",
+            ready, result, requestedDisplay.Windowed);
+    }
     return result;
 }
 
@@ -1462,10 +1780,12 @@ HRESULT WINAPI ResetDisplay(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* par
         displayHost.Applying()) return D3DERR_DEVICELOST;
     // D3D9 and SetWindowPos both dispatch window messages synchronously.
     DisplayOperation operation(resettingDevice);
-    opticalPass.Reset();
+    framePacer.Reset();
+    reflectionView = {};
+    ResetCameraOptics();
     lensVisibility.Reset();
     if (nativePassesActive && !restoreOriginalOnReset)
-        nativeFrames.BeforeSceneReset(unlimited_display::ForMode(*parameters,requestedWindowMode));
+        nativeFrames.BeforeSceneReset(unlimited_display::ForMode(*parameters,EffectiveWindowMode()));
     else
         nativeFrames.Reset();
     // Movie output borrows the D3D9 destination only for a single draw. Its
@@ -1473,6 +1793,9 @@ HRESULT WINAPI ResetDisplay(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* par
     nativeMoviePass.Invalidate();
     ResetGameHevc();
     nativeShadowPass.Reset();
+    unlimited_solar::ResetDevice();
+    ResetAmbientOcclusion();
+    unlimited_material_occlusion::ResetMasks();
     const HWND window=parameters->hDeviceWindow ? parameters->hDeviceWindow : gameFocusWindow;
     const auto intent=PrepareDisplay(window,*parameters);
     if (nativePassesActive && !restoreOriginalOnReset) {
@@ -1485,16 +1808,24 @@ HRESULT WINAPI ResetDisplay(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* par
         if (SUCCEEDED(result)) {
             originalPresentationOnly = false;
             RecordDisplayMode(device,*parameters,intent);
+            if (InstallAmbientHooks(device)) DetectAmbientDepth(device);
         }
         // The engine retries with reduced multisampling or a supported
         // resolution. Giving DX9 exclusive ownership here defeats that retry.
         return result;
     }
     auto target=intent;
+    if (borderlessRecovery && !requestedDisplay.Windowed) target.BackBufferFormat = D3DFMT_UNKNOWN;
     const auto result = reset(device,&target);
+    if (presentationSuspended || FAILED(result)) {
+        if (LogFile log; log.file) std::fprintf(log.file,
+            "Display recovery: Reset windowed=%d requested=%ux%u result=%08lx\n",
+            intent.Windowed, intent.BackBufferWidth, intent.BackBufferHeight, result);
+    }
     if (SUCCEEDED(result)) {
         originalPresentationOnly = true;
         RecordDisplayMode(device,*parameters,intent);
+        if (InstallAmbientHooks(device)) DetectAmbientDepth(device);
     }
     return result;
 }
@@ -1504,21 +1835,92 @@ HRESULT WINAPI ResetGameDisplay(IDirect3DDevice9* device) {
 }
 
 void __cdecl ShutdownGameDisplay() {
-    opticalPass.Reset();
+    framePacer.Reset();
+    reflectionView = {};
+    ResetCameraOptics();
     lensVisibility.Reset();
     ResetGameHevc();
     unlimited_textures::ClearDemand();
     nativeFrames.Reset();
     nativeMoviePass.Reset();
     nativeShadowPass.Reset();
+    unlimited_solar::ResetDevice();
+    ResetAmbientOcclusion();
+    unlimited_material_occlusion::ResetDevice();
     trackedDevice=nullptr;
     displayDeviceThread=0;
     displayResetDeferred=false;
     presentationSuspended=false;
+    displayHasPresented=false;
+    borderlessRecovery=false;
+    displayReadySince=nextDisplayRetry=0;
     nativePassesActive=false;
     if (adapter) { adapter->Release(); adapter=nullptr; }
     if (LogFile log; log.file) std::fputs("Frame presentation: released before game window and device shutdown\n",log.file);
     GameFunction<void(__cdecl*)()>(0x2dfa80)();
+}
+
+void SuspendGamePresentation() {
+    if (presentationSuspended) return;
+    presentationSuspended = true;
+    DisplayOperation operation(resettingDevice);
+    unlimited_split_screen::ReleaseDisplayResources();
+    nativeFrames.Reset();
+    nativeMoviePass.Invalidate();
+    ResetGameHevc();
+    nativeShadowPass.Reset();
+    unlimited_solar::ResetDevice();
+    if (LogFile log; log.file) std::fputs("Frame presentation: suspended for window transition\n", log.file);
+}
+
+bool ServiceDisplayRecovery() {
+    if (resettingDevice || rebuildingDisplay || displayHost.Applying()) return false;
+    if (!DisplayWindowReady(DisplayWindow())) {
+        displayReadySince = 0;
+        if (displayResetInstalled && displayHasPresented) SuspendGamePresentation();
+        return false;
+    }
+    const auto ready = trackedDevice->TestCooperativeLevel();
+    if (ready == D3D_OK && !displayResetDeferred) return true;
+    if (!displayResetInstalled || !displayHasPresented || GetCurrentThreadId() != displayDeviceThread)
+        return ready == D3D_OK;
+    SuspendGamePresentation();
+    const auto time = GetTickCount64();
+    if (!displayReadySince) displayReadySince = time;
+    if (nextDisplayRetry && time < nextDisplayRetry) return false;
+    if (!requestedDisplay.Windowed && !windowModePending && !borderlessRecovery &&
+        time - displayReadySince >= 750 && (ready == D3DERR_DEVICELOST || displayResetDeferred)) {
+        borderlessRecovery = true;
+        // Recover on the desktop swapchain if the driver cannot reacquire exclusive mode.
+        restoreOriginalOnReset = true;
+        if (LogFile log; log.file) std::fputs("Display recovery: using borderless for this session\n", log.file);
+    }
+    if (ready == D3DERR_DEVICENOTRESET || ready == D3D_OK ||
+        (ready == D3DERR_DEVICELOST && borderlessRecovery && !requestedDisplay.Windowed))
+        return SUCCEEDED(RebuildGameDisplay());
+    return false;
+}
+
+int __cdecl CompleteGameResourceLoads() {
+    // This pump also runs during transitions when the drawing loop has stopped.
+    // Leave completions queued until their callbacks can create D3D resources.
+    static bool deferred = false;
+    if (trackedDevice && !ServiceDisplayRecovery()) {
+        if (!deferred) {
+            deferred = true;
+            if (LogFile log; log.file) std::fputs("Display recovery: geometry streaming deferred\n", log.file);
+        }
+        return 0;
+    }
+    if (deferred) {
+        deferred = false;
+        if (LogFile log; log.file) std::fputs("Display recovery: geometry streaming resumed\n", log.file);
+    }
+    return GameFunction<int(__cdecl*)()>(0x2626b0)();
+}
+
+bool InstallStreamingDisplayGuard() {
+    return RedirectCall(0x263e90, 0x2626b0, reinterpret_cast<std::uintptr_t>(&CompleteGameResourceLoads));
 }
 
 bool InstallGameDisplayReset() {
@@ -1571,19 +1973,14 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
     if (displayResetInstalled && device == trackedDevice && !DisplayWindowReady(DisplayWindow())) {
         // Let the stock loop service messages without submitting work to
         // the hidden swapchain. An interop swapchain can also own fullscreen.
-        if (!presentationSuspended) {
-            presentationSuspended = true;
-            DisplayOperation operation(resettingDevice);
-            nativeFrames.Reset();
-            nativeMoviePass.Invalidate();
-            ResetGameHevc();
-            nativeShadowPass.Reset();
-            if (LogFile log; log.file) std::fputs("Frame presentation: suspended for window transition\n", log.file);
-        }
+        SuspendGamePresentation();
+        framePacer.Reset();
+        reflectionView = {};
         Sleep(8);
         return D3DERR_DEVICELOST;
     }
-    PaceFrame();
+    if (device == trackedDevice) RestoreDesktopWindowStyle();
+    framePacer.Wait(EffectiveFrameLimit(), frequency.QuadPart, LowThreadBudget() || lightweightRendering);
     LARGE_INTEGER begin{}, end{};
     if (frameStatistics) QueryPerformanceCounter(&begin);
     HRESULT result = D3D_OK;
@@ -1616,15 +2013,25 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
             std::fprintf(log.file,"Frame presentation: active_api=%u fullscreen=%u mode=%s\n",nativePassesAtStartup,!requestedDisplay.Windowed,nativeFrames.PresentationMode());
     }
     if (SUCCEEDED(result)) {
+        displayHasPresented = true;
         if (presentationSuspended) {
             presentationSuspended = false;
+            displayReadySince = 0;
             if (LogFile log; log.file) std::fputs("Frame presentation: resumed after window transition\n", log.file);
         }
-        unlimited_textures::ServiceDemand(device);
+        // Alternate a reserved mask slot while streaming replacements so
+        // neither queue starves and large uploads do not share a frame.
+        static unsigned uploadTurn{};
+        const bool maskTurn = unlimited_material_occlusion::pendingCount && ++uploadTurn % 3 == 0;
+        const bool textureUpload = unlimited_textures::ServiceDemand(device, !maskTurn);
+        unlimited_material_occlusion::Service(device, textureUpload ? 0u : lightweightRendering ? 1u : 2u,
+                                              lightweightRendering ? 512u : 2048u);
     }
     if (frameStatistics) QueryPerformanceCounter(&end);
     if (FAILED(result)) {
+        framePacer.Reset();
         if (result == D3DERR_DEVICELOST) {
+            reflectionView = {};
             ResetGameHevc();
             if (nativePassesActive) {
                 nativeMoviePass.Reset();
@@ -1636,10 +2043,10 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
     if (frequency.QuadPart <= 0) return result;
     const int quality = GameValue<int>(shadowSetting);
     const int reflection = GameValue<int>(0x5017b8);
-    if (windowModePending || displayResetDeferred) {
-        if (windowModePending) restoreOriginalOnReset = false;
+    if (windowModePending) {
+        borderlessRecovery = false;
+        restoreOriginalOnReset = false;
         windowModePending = false;
-        displayResetDeferred = false;
         GameValue<std::uint8_t>(0x582c39) = 1;
     }
     if ((shadowHookInstalled && lastShadowSetting != -1 && quality != lastShadowSetting) ||
@@ -1696,9 +2103,10 @@ HRESULT WINAPI GamePresent(IDirect3DDevice9* device) {
             ReportTextureBudget(log.file);
             ReportTrackPool(log.file);
             if (nativePassesActive)
-                std::fprintf(log.file, " present_api=%u native_frames=%llu movie_requested=%u last_movie_api=%u native_movie_draws=%llu native_movie_uploads=%llu",
-                             lastFrameApi.load(),nativeFrames.Count(),nativePassesAtStartup,lastMovieApi.load(),nativeMoviePass.DrawCount(),nativeMoviePass.UploadCount());
-            if (nativePassesActive && nativePassesAtStartup == 12)
+                std::fprintf(log.file, " present_api=%u native_frames=%llu movie_requested=%u last_movie_api=%u native_movie_draws=%llu native_gpu_movie_draws=%llu native_movie_uploads=%llu native_optics=%llu fallback_optics=%llu",
+                             lastFrameApi.load(),nativeFrames.Count(),nativePassesAtStartup,lastMovieApi.load(),nativeMoviePass.DrawCount(),
+                             nativeMoviePass.GpuDrawCount(),nativeMoviePass.UploadCount(),nativeOpticsFrames.load(),fallbackOpticsFrames.load());
+            if (nativePassesActive)
                 std::fprintf(log.file, " native_shadow_batches=%llu meshes=%llu legacy_shadow_batches=%llu",
                              shadowBatchCount.load(), shadowMeshCount.load(), shadowFallbackCount.load());
             const double seconds = double(begin.QuadPart - first) / frequency.QuadPart;
@@ -1739,6 +2147,9 @@ bool InstallPresentCall() {
 HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND window, DWORD behavior,
                           D3DPRESENT_PARAMETERS* parameters, IDirect3DDevice9** device) {
     const bool gameTarget = !trackedDevice || device == &GameValue<IDirect3DDevice9*>(0x582bdc);
+    const bool selectedGpu = gameTarget && d3d == trackedFactory && requestedGpuOrdinal != unlimited_gpu::noOrdinal;
+    if (selectedGpu) ordinal = requestedGpuOrdinal;
+    const auto monitor = selectedGpu && ordinal != D3DADAPTER_DEFAULT ? d3d->GetAdapterMonitor(ordinal) : nullptr;
     const bool privateRequested = nativePassFactorySelected && d3d == trackedFactory && parameters && device && gameTarget;
     if (privateRequested && trackedDevice) {
         nativeFrames.Reset();
@@ -1747,11 +2158,17 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
         nativeShadowPass.Reset();
     }
     const HWND host = parameters && parameters->hDeviceWindow ? parameters->hDeviceWindow : window;
-    auto requested = parameters && gameTarget ? PrepareDisplay(host,*parameters) :
+    auto requested = parameters && gameTarget ? PrepareDisplay(host,*parameters,monitor) :
                      (parameters ? *parameters : D3DPRESENT_PARAMETERS{});
     auto publicTarget=requested;
     auto sceneTarget = SceneTargetParameters(requested);
     HRESULT result = nativeCreateDevice(d3d, ordinal, type, window, behavior, parameters ? (privateRequested ? &sceneTarget : &publicTarget) : nullptr, device);
+    if (privateRequested && FAILED(result)) {
+        if (LogFile log; log.file)
+            std::fprintf(log.file, "D3D9On12 scene creation: result=%08lx device=%u behavior=%08lx color=%u depth=%u msaa=%u quality=%lu swap=%u flags=%08lx\n",
+                result, unsigned(type), behavior, unsigned(sceneTarget.BackBufferFormat), unsigned(sceneTarget.AutoDepthStencilFormat),
+                unsigned(sceneTarget.MultiSampleType), sceneTarget.MultiSampleQuality, unsigned(sceneTarget.SwapEffect), sceneTarget.Flags);
+    }
     if (privateRequested && SUCCEEDED(result)) {
         originalPresentationOnly = false;
         restoreOriginalOnReset = false;
@@ -1788,48 +2205,81 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
     if (FAILED(result) && !trackedDevice && gameTarget && parameters && device &&
         displayResetInstalled && IsWindow(host)) {
         const HRESULT initialFailure = result;
-        const auto originalMode = requestedWindowMode;
-        if (!requested.Windowed) requestedWindowMode = unlimited_display::Mode::Borderless;
-        auto safe = PrepareDisplay(host, requested);
-        safe.BackBufferFormat = D3DFMT_UNKNOWN;
-        safe.PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
-        safe.FullScreen_RefreshRateInHz = 0;
-        safe.MultiSampleType = D3DMULTISAMPLE_NONE;
-        safe.MultiSampleQuality = 0;
-        safe.BackBufferCount = 1;
-        safe.SwapEffect = D3DSWAPEFFECT_DISCARD;
-        const auto intent = safe;
+        if (!requested.Windowed) borderlessRecovery = true;
+        // A failed exclusive creation can leave the focus window hidden or minimized.
+        // The stock startup shows it only after dereferencing the created device.
+        if (IsIconic(host) || !IsWindowVisible(host)) ShowWindow(host, SW_SHOWNORMAL);
         SetForegroundWindow(host);
+        auto intent = PrepareDisplay(host, requested, monitor);
+        result = D3DERR_DEVICELOST;
         for (unsigned attempt = 0; attempt != 4; ++attempt) {
-            safe = intent;
-            result = nativeCreateDevice(d3d, ordinal, type, window, behavior, &safe, device);
-            if (result != D3DERR_DEVICELOST || attempt == 3) break;
-            // Give the display driver time to leave the failed exclusive transition.
-            Sleep(100);
+            if (attempt == 1) {
+                intent.BackBufferFormat = D3DFMT_UNKNOWN;
+                intent.PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
+                intent.MultiSampleType = D3DMULTISAMPLE_NONE;
+                intent.MultiSampleQuality = 0;
+                intent.BackBufferCount = 1;
+                intent.SwapEffect = D3DSWAPEFFECT_DISCARD;
+            }
+            auto target = intent;
+            result = nativeCreateDevice(d3d, ordinal, type, window, behavior, &target, device);
+            if (SUCCEEDED(result) && *device) break;
+            if (attempt >= 1 && result != D3DERR_DEVICELOST) break;
+            if (attempt != 3) Sleep(100);
         }
         if (SUCCEEDED(result) && *device) {
             requested = intent;
             originalPresentationOnly = true;
         } else {
-            requestedWindowMode = originalMode;
-            PrepareDisplay(host, requested);
+            borderlessRecovery = false;
+            PrepareDisplay(host, requested, monitor);
         }
         if (LogFile log; log.file)
             std::fprintf(log.file, "D3D9 startup recovery: initial=0x%08lx retry=0x%08lx mode=%u\n",
-                         initialFailure, result, static_cast<unsigned>(requestedWindowMode));
+                         initialFailure, result, static_cast<unsigned>(EffectiveWindowMode()));
+    }
+    if (FAILED(result) && !trackedDevice && selectedGpu && ordinal != D3DADAPTER_DEFAULT && parameters && device) {
+        if (LogFile log; log.file) std::fprintf(log.file, "Graphics adapter: ordinal %u failed (0x%08lx), retrying the default\n", ordinal, result);
+        requestedGpuOrdinal = unlimited_gpu::noOrdinal;
+        GameValue<UINT>(graphicsOrdinal) = D3DADAPTER_DEFAULT;
+        ConfigureDisplayCapabilities();
+        if (nativeMode.Width && nativeMode.Height) {
+            parameters->BackBufferWidth = nativeMode.Width;
+            parameters->BackBufferHeight = nativeMode.Height;
+            parameters->FullScreen_RefreshRateInHz = parameters->Windowed ? 0 : nativeMode.RefreshRate;
+        }
+        return ProbeDevice(d3d, D3DADAPTER_DEFAULT, type, window, behavior, parameters, device);
+    }
+    if (FAILED(result) && !trackedDevice && device == &GameValue<IDirect3DDevice9*>(0x582bdc)) {
+        // This executable continues into texture setup and unconditionally
+        // dereferences its primary device even when CreateDevice fails.
+        if (LogFile log; log.file) std::fprintf(log.file, "D3D9 startup stopped: no primary device (0x%08lx)\n", result);
+        ExitProcess(static_cast<UINT>(result));
     }
     if (FAILED(result) || !device || !*device || !parameters) return result;
     if (!gameTarget) { *parameters=publicTarget; return result; }
     RecordDisplayMode(*device,*parameters,requested);
     if (trackedDevice != *device) {
+        framePacer.Reset();
+        reflectionView = {};
         ReleaseVehicleContactShader();
-        opticalPass.Reset();
+        ResetCameraOptics();
+        ResetAmbientOcclusion();
+        unlimited_solar::ResetDevice();
+        unlimited_material_occlusion::ResetDevice();
         lensVisibility.Reset();
     }
     trackedDevice = *device;
+    if (InstallAmbientHooks(trackedDevice)) DetectAmbientDepth(trackedDevice);
     displayDeviceThread = GetCurrentThreadId();
+    unlimited_material_occlusion::Install(trackedDevice,
+        unlimited_solar::Loaded() ? &unlimited_solar::ReflectionScale : nullptr,
+        unlimited_solar::Loaded() ? &unlimited_solar::ReceiverCoordinates : nullptr,
+        +[](IDirect3DDevice9* host) { InstallAmbientHooks(host); });
     displayResetDeferred = false;
     presentationSuspended = false;
+    displayHasPresented = false;
+    displayReadySince = nextDisplayRetry = 0;
     gameFocusWindow = window;
     unlimited_split_screen::SetGameWindow(window);
     nativePassesActive = nativePassesAtStartup != 9 && scene_hud::SupportsDevice(*device);
@@ -1846,7 +2296,23 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
                      nativePassesAtStartup, nativePassesActive);
     }
     if (adapter) { adapter->Release(); adapter=nullptr; }
+    movie_pass::Com<IDirect3D9> deviceFactory;
+    D3DDEVICE_CREATION_PARAMETERS creation{};
+    if (SUCCEEDED((*device)->GetCreationParameters(&creation)) &&
+        SUCCEEDED((*device)->GetDirect3D(deviceFactory.Put()))) {
+        d3d = deviceFactory.Get();
+        ordinal = creation.AdapterOrdinal;
+    }
     SelectAdapter(d3d, ordinal);
+    ApplyHardwarePerformance();
+    const auto preferred = FindGraphicsChoice(gpuAtStartup);
+    D3DADAPTER_IDENTIFIER9 active{};
+    gpuMatched = preferred != gpuChoices.end() && SUCCEEDED(d3d->GetAdapterIdentifier(ordinal, 0, &active)) &&
+        unlimited_gpu::HardwareKey(active) == preferred->hardware &&
+        (preferred->ordinal == unlimited_gpu::noOrdinal || ordinal == preferred->ordinal);
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Graphics adapter active: requested=%ls ordinal=%u matched=%u\n",
+                     gpuAtStartup.empty() ? L"automatic" : gpuAtStartup.c_str(), ordinal, gpuMatched);
     void** original = *reinterpret_cast<void***>(*device);
     if (original[4] != reinterpret_cast<void*>(&ProbeAvailableMemory))
         nativeAvailableMemory = reinterpret_cast<AvailableMemory>(original[4]);
@@ -1861,10 +2327,19 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
 
 #include "nfs_console_renderer.hpp"
 #include "nfs_save_hooks.hpp"
+#ifdef UNLIMITED_STRICT_BOOT12
+#include "nfs_native_boot12.hpp"
+#endif
 
 extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         const auto executable = GetModuleHandleW(nullptr);
+#ifdef UNLIMITED_STRICT_BOOT12
+        // Verification DLLs must never forward an unknown executable to D3D9.
+        if (!IsTrackedBuild(executable)) return FALSE;
+        engine = executable;
+        if (!strict_boot12::Install()) return FALSE;
+#endif
         if (IsTrackedBuild(executable)) {
             engine = executable;
             unlimited_saves::Install();
@@ -1876,14 +2351,18 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
                 unlimited_console::InstallConsoleMaterials(instance);
             }
             renderPoolsExpanded = InstallReflectionRenderPools();
+            vehicleStreamingExpanded = InstallVehicleStreamingCapacity();
             languageBootstrapInstalled = unlimited_language::InstallLanguageBootstrap();
-            unlimited_split_screen::Install(executable);
+            splitScreenInstalled = unlimited_split_screen::Install(executable);
         }
     }
     return TRUE;
 }
 
 extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
+#ifdef UNLIMITED_STRICT_BOOT12
+    strict_boot12::Stop("forbidden Direct3DCreate9 request", 73);
+#endif
     const auto executable = GetModuleHandleW(nullptr);
     if (trackedFactory || !IsTrackedBuild(executable)) return SystemFactory(sdkVersion);
     engine = executable;
@@ -1895,6 +2374,15 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     LoadFrameLimit();
     frameStatistics = GetPrivateProfileIntW(L"Diagnostics", L"FrameStatistics", 0, settingsPath) != 0;
     LoadVideoEffectsSettings();
+    if (GetPrivateProfileIntW(L"Graphics", L"MaterialOcclusion", 1, settingsPath))
+        unlimited_textures::OpenPack(unlimited_textures::materialOcclusion, settingsPath,
+                                     unlimited_textures::materialOcclusionName);
+    if (unlimited_textures::roadSurfaces.count)
+        if (LogFile log; log.file) std::fprintf(log.file,"Rockport roads: %u revised surface textures indexed\n",
+                                                unlimited_textures::roadSurfaces.count);
+    if (unlimited_textures::materialOcclusion.count)
+        if (LogFile log; log.file) std::fprintf(log.file, "Material AO: %u authored masks indexed\n",
+                                                unlimited_textures::materialOcclusion.count);
     // The world renderer chains the active capability query when it installs its own.
     const bool displayCaps = InstallDisplayCapabilityHook();
     const char* worldRenderer = unlimited_console::SelectWorldRenderer();
@@ -1907,19 +2395,29 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     if (LogFile log; log.file)
         std::fprintf(log.file, "Pathfinder soundtrack bank: %s; console material entries=%u; console vault opened=%ld\n",
                      consoleMusic ? "Xbox 360" : "PC", unlimited_console::materialCount, unlimited_console::vaultOpened);
-    IDirect3D9* factory = nativePassesAtStartup != 9 ? scene_hud::CreateInteropFactory(SystemD3D9(), sdkVersion) : nullptr;
+    IDirect3D9* factory = nativePassesAtStartup != 9 ? scene_hud::CreateInteropFactory(SystemD3D9(), sdkVersion, &ambientQueues) : nullptr;
     displayResetInstalled = InstallGameDisplayReset();
-    if (displayResetInstalled)
+    if (displayResetInstalled) {
         GameValue<BOOL>(0x582bf0)=requestedWindowMode!=unlimited_display::Mode::Exclusive;
+        if (unlimited_console::rendererBase) {
+            const bool routed = unlimited_console::RouteWorldDisplayRecovery();
+            if (LogFile log; log.file)
+                std::fprintf(log.file, "World360 display recovery: bindings owned by rebuild=%u\n", routed);
+        }
+    }
     nativePassFactorySelected = factory != nullptr && displayResetInstalled;
     if (factory && !nativePassFactorySelected) { factory->Release(); factory=nullptr; }
     if (!factory) factory = SystemFactory(sdkVersion);
     if (!factory) return nullptr;
     trackedFactory = factory;
+    LoadGraphicsAdapters(factory);
+    if (requestedGpuOrdinal != unlimited_gpu::noOrdinal)
+        GameValue<UINT>(graphicsOrdinal) = requestedGpuOrdinal;
     const bool splashBrand = InstallSplashBrand();
     const bool languages = unlimited_language::InstallLanguageMenu();
     const bool audio = InstallSurroundAudio();
     const bool controller = UnlimitedController::Install(executable);
+    const bool precisionInstalled = UnlimitedController::InstallPrecision(settingsPath);
     const bool controllerNames = UnlimitedController::InstallMenuName(executable);
     const bool controllerBindings = UnlimitedController::InstallBindingLabels();
     const bool padPrompts = UnlimitedPadPrompts::Install(executable, settingsPath);
@@ -1931,7 +2429,24 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     const bool optionLayout = InstallResponsiveOptionLayout();
     const bool splashLayout = optionLayout && aspectHookInstalled && InstallResponsiveSplash();
     const bool moviePresentation = InstallMoviePresentation(unlimited_console::rendererBase);
-    const bool shadowNative = nativePassFactorySelected && nativePassesAtStartup == 12 && InstallNativeShadowList();
+    constexpr std::uint8_t worldGroupCall[]{0xff,0x92,0x48,0x01,0x00,0x00};
+    constexpr std::uint8_t queueLoad[]{0x8b,0x44,0x24,0x14,0x8b,0x30,0x6b,0xf6,0x44,0x81,0xc6,0x78,0xe8,0x93,0};
+    constexpr std::uint8_t advance[]{0x8b,0x74,0x24,0x14,0x8b,0x44,0x24,0x1c,0x8b,0x0d,0xdc,0x2c,0x98,0,
+        0x83,0xc6,8,0x40,0x3b,0xc1,0x89,0x74,0x24,0x14,0x89,0x44,0x24,0x1c};
+    const bool batch=MatchGameBytes(0x2e0240,queueLoad,sizeof(queueLoad)) &&
+                     MatchGameBytes(0x2e06a2,advance,sizeof(advance)) &&
+                     GetPrivateProfileIntW(L"Graphics",L"WorldBatching",1,settingsPath);
+    if(batch) {
+        unlimited_material_occlusion::nativeQueue=&GameValue<world_batch::Item>(0x53e878);
+        unlimited_material_occlusion::nativeQueueSize=&GameValue<DWORD>(0x582cdc);
+    }
+    unlimited_solar::depthCulling=GetPrivateProfileIntW(L"Graphics",L"WorldDepthCulling",1,settingsPath)!=0;
+    const bool solarLoaded=unlimited_solar::Load();
+    const bool worldGroupCulling=(solarLoaded || batch) && InstallInlineCall(0x2e05fc,worldGroupCall,
+        batch ? &unlimited_material_occlusion::SubmitQueuedGroup : &unlimited_material_occlusion::SubmitWorldGroup);
+    if (LogFile log; log.file) std::fprintf(log.file,"World material visibility: bounds hook=%u queue=%u\n",worldGroupCulling,worldGroupCulling && batch);
+    const bool shadowList = nativePassFactorySelected && InstallNativeShadowList(nativePassFactorySelected);
+    const bool shadowNative = nativePassFactorySelected && shadowList;
     if (GetEnvironmentVariableW(L"NFSMW_PACE60", mode, 8) == 1 && mode[0] == L'1') frameLimitIndex = 2;
     const DWORD timingMode = GetEnvironmentVariableW(L"NFSMW_TIMING", mode, 8);
     const bool installed = InstallPresentCall();
@@ -1951,11 +2466,13 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
             drawWorld360Rearview = nullptr;
     }
     opticalEffectsInstalled = pcOptics && (!renderer || drawWorld360Rearview);
+    cameraNitrousAvailable = opticalEffectsInstalled && HasCameraNitrousTelemetry();
     if (opticalEffectsInstalled) InstallNativeLensSources(renderer);
     effectsPageInstalled = frameMenu && settingsPath[0] && InstallVideoEffectsPage();
     InstallVideoNavigation();
-    blurIntensityInstalled = InstallMotionBlurIntensity();
-    const bool eaTraxRotation = InstallEATraxDefaults();
+    replaceStockMotionBlur = opticalEffectsInstalled && RedirectCall(0x2df1dc, 0x2dbb20,
+        reinterpret_cast<std::uintptr_t>(&DrawStockMotionWhenNeeded));
+    blurIntensityInstalled = InstallMotionBlurIntensity() || replaceStockMotionBlur;
     shadowHookInstalled = InstallShadowAllocation(unlimited_console::rendererBase != 0);
     const bool liveVehicleContact = InstallVehicleContactPass();
     if (LogFile log; log.file)
@@ -1981,6 +2498,8 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     rearviewEffectsInstalled = InstallRearviewEffects();
     const bool carDetail = InstallImprovedCarDetail();
     const bool fontScaling = InstallFontAtlasScaling();
+    const bool streamingDisplayGuard = InstallStreamingDisplayGuard();
+    if (LogFile log; log.file) std::fprintf(log.file, "Display recovery: resource queue guard=%u\n", streamingDisplayGuard);
     const bool cursorScaling = InstallHdCursorScale();
     const bool filtering = InstallTextureFiltering();
     const bool textureUpload = InstallFullSizeTextureUpload();
@@ -1993,8 +2512,8 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     const bool reflectedLights = InstallRestoredReflectionLights();
     const char* xenonEffects = LoadOptionalXenonEffects();
     if (LogFile log; log.file) {
-        std::fprintf(log.file, "Advanced graphics: effects_page=%u motion_blur_intensity=%u render_scale=%u%% ea_trax_defaults=%u threads=%u\n",
-                     effectsPageInstalled, blurIntensityInstalled, renderScaleTenths * 10, eaTraxRotation, availableThreads);
+        std::fprintf(log.file, "Advanced graphics: effects_page=%u motion_blur_intensity=%u render_scale=%u%% threads=%u\n",
+                     effectsPageInstalled, blurIntensityInstalled, renderScaleTenths * 10, availableThreads);
         std::fprintf(log.file, "Optical settings: menu=%u stage=%u Bloom=%u LensFlare=%u World360Camera=%u native_lights=%u\n",
                      effectsPageInstalled, opticalEffectsInstalled, bloomEnabled, lensFlareEnabled,
                      drawWorld360Rearview != nullptr, nativeLensSourcesInstalled);
@@ -2020,12 +2539,15 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
         std::fprintf(log.file, "Unlimited modules: aspect=%u native_display=%u hd_upload=%u surround=%u controllers=%u reflected_lights=%u reflection_pools=%u xenon_effects=%s\n",
                      aspectHookInstalled, displayCaps && aspectHookInstalled, textureUpload, audio,
                      controller, reflectedLights, renderPoolsExpanded, xenonEffects);
+        if (vehicleStreamingExpanded)
+            std::fprintf(log.file, "Vehicle streaming: configured=%u KiB\n", GameValue<unsigned>(0x4f7ef0));
+        std::fprintf(log.file, "Controller precision hooks=%u\n", precisionInstalled);
         std::fprintf(log.file, "Controller prompts: %s; device names: %s; binding labels: %s\n",
                      padPrompts ? "Xbox / PlayStation" : "stock", controllerNames ? "physical SDL" : "stock",
                      controllerBindings ? "physical SDL" : "stock");
-        std::fprintf(log.file, "Unlimited modules: hud_anchors=%u car_lod=%u cube_sizes=%u rearview_target=%u rumble=%u language_boot=%u language_menu=%u cinematic_fit=%u\n",
+        std::fprintf(log.file, "Unlimited modules: hud_anchors=%u car_lod=%u cube_sizes=%u rearview_target=%u rumble=%u language_boot=%u language_menu=%u cinematic_fit=%u split_screen=%u\n",
                      responsiveHud, carDetail, reflectionQualityInstalled, adaptiveMirror, rumble, languageBootstrapInstalled,
-                     languages, moviePresentation);
+                     languages, moviePresentation, splitScreenInstalled);
     }
     void** vtable = *reinterpret_cast<void***>(factory);
     nativeCreateDevice = reinterpret_cast<CreateDevice>(vtable[16]);

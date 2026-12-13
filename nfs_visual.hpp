@@ -229,7 +229,7 @@ void __cdecl DrawResponsiveMirror(std::uint8_t* quad, void* texture, int flags) 
     // The stock compositor uses four 16-byte vertices in canvas coords.
     // Its render target already contains the glass, mask and frame.
     if (aspectHookInstalled && !unlimited_split_screen::RaceActive()) {
-        const float shift = FitTopEdge(activeLayout.hudY);
+        const float shift = RearviewHudOffset();
         for (unsigned vertex = 0; vertex < 4; ++vertex)
             *reinterpret_cast<float*>(quad + vertex * 16 + 4) += shift;
     }

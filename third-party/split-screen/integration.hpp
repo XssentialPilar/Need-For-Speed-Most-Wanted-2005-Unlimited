@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include "../../nfs_discx.hpp"
+#include "../../nfs_pad_precision.hpp"
 
 namespace unlimited_split_screen {
 constexpr std::uint32_t languageIconHash = 0x5c2b0010;
@@ -24,7 +25,9 @@ bool Install(HMODULE executable);
 bool RaceActive();
 bool DrawingPlayerPane();
 unsigned CameraSlot();
+void* CameraVehicle();
 void SetGameWindow(HWND window);
+void ReleaseDisplayResources();
 void SetRenderScale(unsigned tenths);
 void SetPostPreferences(int filters, int motionBlur);
 int FeedbackPad(int controllerPort);
@@ -33,6 +36,9 @@ struct PromptPad {
     std::uint32_t controls;
     bool playStation;
 };
+void UpdatePads();
+int MatchPhysicalPad(std::uint32_t productId);
+bool ReadAnalog(unsigned index, pad_precision::Raw& raw, std::uint32_t* buttons = nullptr);
 PromptPad ReadPromptPad(unsigned index);
 using PadName = std::array<char, 64>;
 PadName ReadPadName(unsigned index);

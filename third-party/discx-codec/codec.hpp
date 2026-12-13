@@ -13,8 +13,14 @@ struct Metadata {
     int sampleRate = 0;
 };
 
+// Separate from Metadata so old decoder/runtime pairs keep their ABI.
+struct TrackPosition {
+    unsigned track = 0, disc = 0;
+};
+
 struct Stream;
 using Open = Stream* (__cdecl*)(const wchar_t*, Metadata*, bool scanOnly);
+using OpenTagged = Stream* (__cdecl*)(const wchar_t*, Metadata*, TrackPosition*);
 using OpenForMixer = Stream* (__cdecl*)(const wchar_t*, Metadata*, int mixerRate);
 using Artwork = const std::uint8_t* (__cdecl*)(const Stream*, unsigned* bytes);
 using Close = void (__cdecl*)(Stream*);

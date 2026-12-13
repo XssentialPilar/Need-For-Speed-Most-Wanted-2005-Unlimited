@@ -15,6 +15,10 @@ The installer includes the x86 runtime, controller helpers, XenonEffects and the
 
 Use `./build.ps1 -OutputFile ./dist/d3d9.dll` for the core runtime alone. Use `-Compiler` and `-LegacyUcrt` with the installer recipe if your Inno Setup or Windows SDK installation is outside the default location.
 
+Use `-MaterialOcclusionPack <path-to-MaterialOcclusion.bin>` to include a verified material mask bank in a runtime, Compact, or Full setup. The builder validates the pack and stages it in `UnlimitedCommunity`. The installer backs up an existing pack.
+
+Use `-SolarOccluderDirectory <prepared-directory>` to include the depth geometry for tunnels and other covered roads. The generator reads the installed track archives and writes the coverage report alongside the assets. [Solar geometry and verification](../renderer-lab/solar-occlusion.md)
+
 ## Complete local installer with optional assets
 
 Start with a supported PC 1.3 installation whose HD resource files match the `HD` column in `installer/upscaled-hud-checksums.tsv`. The existing stable full installer can prepare those files. For console builds, the same source also needs the expected stock track, audio and vault inputs. The source is read by the build. Install and test the result on a separate copy of the game.
@@ -51,7 +55,7 @@ The second command creates `NFSMW-Unlimited-Console-Update.exe` for an existing 
 
 ### Full local build with Xbox 360 NTSC cutscenes
 
-The prepared beta.4 Full Edition is available as a matching setup EXE and BIN. The steps below reproduce the package from compatible local inputs. [Google Drive download](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
+
 
 Pass `-NtscMovieBundle` with a directory containing the prepared `MOVIES_HD` folder and its `archivos.json` checksum manifest. The build requires a verified replacement for every original VP6 filename in the source game and checks the SHA-256 of every replacement before compiling.
 
@@ -73,7 +77,7 @@ py -3 installer/stage_vehicle_remaster.py 'C:/Games/NFSMW Build Input' 'C:/Asset
     -OutputDirectory ./dist/full-local
 ```
 
-The build checks stock and replacement SHA-256 values. Setup backs up verified stock archives before replacement and keeps the existing vehicle set if any expected archive is missing or locally modified. Use `installer/apply_vehicle_remaster.ps1 -Game <game-directory> -Payload <bundle-directory>` for a local import outside Setup. [Vehicle and package verification](verification-1.1.0-beta.4.md)
+The build checks stock and replacement SHA-256 values. Setup backs up verified stock archives before replacement and keeps the existing vehicle set if any expected archive is missing or locally modified. Use `installer/apply_vehicle_remaster.ps1 -Game <game-directory> -Payload <bundle-directory>` for a local import outside Setup. [Vehicle and package verification](verification-1.1.0.md)
 
 ### Packaging an already verified runtime
 
@@ -82,6 +86,8 @@ Use `-VerifiedRuntime` with `-VerifiedRuntimeSha256` to put the same tested `d3d
 For the optional HEVC opening, `-HevcBundle` takes a directory with `ealogo_spanish_pal.mp4` and a `codec` folder containing the matching x86 FFmpeg libraries, license, notice, source hash and build recipe. Pair it with a verified HEVC-enabled runtime or pass `-HevcInclude` to build against those libraries. Setup installs the clip for a game directory with the corresponding Spanish VP6 filename.
 
 ### HEVC cinematics
+
+To package the complete Xbox 360 catalog, run `py -3 installer/stage_4k_cinematics.py <remaster-directory> <new-bundle-directory> <codec-directory>` with FFmpeg and FFprobe on the path. Pass the resulting bundle directory to the Full Edition build as `-HevcBundle`, alongside its matching `-NtscMovieBundle`. The builder checks each video and its localized companion and embeds each distinct video once.
 
 Build the runtime with `-HevcInclude` pointing to the headers of the x86 FFmpeg build you will ship. Put the matching libraries in `MOVIES_HEVC/codec`. The decoder loads them only when it finds a cinematic. It checks the library versions against the headers used to compile the runtime.
 
@@ -119,3 +125,7 @@ i686-w64-mingw32-clang++ -std=c++17 -O2 -static -municode tests/profile_store.cp
 ```
 
 The repository carries the source and build recipes. Prepare compatible retail data and asset packages locally. Setup includes the Unlimited MIT notice and the applicable notices for bundled components. Use the upstream terms for external inputs and their derived assets when distributing a build. [Project license](../LICENSE) · [Credits and licensing scope](../CREDITS.md#licensing-scope)
+
+## Stable release inputs
+
+The public 1.1.0 builds use installer/build.ps1 with -Compact or -ConsoleUpdateOnly. Supply -MaterialOcclusionPack, -RoadSurfacesPack and -SolarOccluderDirectory from prepared resources and -DiscxPayload for the audio component. Compact also uses -HevcBundle for the localized intro. To reuse a validated runtime, pass -VerifiedRuntime and -VerifiedRuntimeSha256 together. See the installer staging scripts for input validation. Game data, external asset packs and local build outputs are separate from the public source tree.

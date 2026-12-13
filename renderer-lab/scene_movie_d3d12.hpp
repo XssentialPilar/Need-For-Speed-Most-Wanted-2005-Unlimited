@@ -32,11 +32,24 @@ public:
     ID3D12Device* Device() const {return target.Device();}
     UINT64 uploads=0;
     bool Draw(scene_hud::Interop* interop, IDirect3DSurface9* dest, const D3DSURFACE_DESC& desc, State& state,
-              const Vertex* quad, const Decoded& decoded) {
+              const Vertex* quad, const Decoded& decoded, IDirect3DSurface9* source = nullptr, bool* executed = nullptr) {
         const Vertex list[]{quad[0],quad[1],quad[2],quad[0],quad[2],quad[3]};
-        const bool changing=stamp!=decoded.stamp;
+        const bool changing=!source && stamp!=decoded.stamp;
+        DXGI_FORMAT sourceFormat=DXGI_FORMAT_UNKNOWN;
+        std::unique_ptr<scene_hud::TargetLease> sample;
+        if (source) {
+            D3DSURFACE_DESC legacy{};
+            Require(source->GetDesc(&legacy),"Read D3D12 film source description");
+            sample=std::make_unique<scene_hud::TargetLease>(interop,source,target.Queue());
+            const auto sourceDesc=sample->resource->GetDesc();
+            sourceFormat=FilmViewFormat(legacy.Format,sourceDesc.Format,state.srgbSample);
+            if (sourceFormat==DXGI_FORMAT_UNKNOWN || sourceDesc.Dimension!=D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+                sourceDesc.DepthOrArraySize!=1 || sourceDesc.MipLevels!=1 || sourceDesc.SampleDesc.Count!=1 ||
+                sourceDesc.Width!=legacy.Width || sourceDesc.Height!=legacy.Height ||
+                (sourceDesc.Flags&D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)) return false;
+        }
         const bool drawn=target.DrawSurface(interop,dest,desc,[&](unsigned index,ID3D12GraphicsCommandList* cmd,
-                DXGI_FORMAT format,DXGI_SAMPLE_DESC samples,D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+                DXGI_FORMAT format,DXGI_SAMPLE_DESC samples,D3D12_CPU_DESCRIPTOR_HANDLE rtv,ID3D12Resource*) {
             auto& slot=slots[index];
             if(!slot.pipeline.Get() || slot.format!=format || slot.samples.Count!=samples.Count ||
                slot.samples.Quality!=samples.Quality || slot.cull!=state.cull || slot.sampleMask!=state.sampleMask ||
@@ -44,7 +57,7 @@ public:
                 BuildPipeline(slot,format,samples,state);
             }
             const auto vb=target.UploadGeometry(index,list,sizeof(list),sizeof(Vertex));
-            const bool newSize=!input.Get() || width!=decoded.width || height!=decoded.height;
+            const bool newSize=!source && (!input.Get() || width!=decoded.width || height!=decoded.height);
             if(newSize) {
                 D3D12_RESOURCE_DESC image{};
                 image.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -76,15 +89,11 @@ public:
                 movie_pass::TransferTexture12(cmd,input.Get(),slot.upload.Get(),fp,true);
                 movie_pass::Transition12(cmd,input.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             }
-            Com<ID3D12Resource> retained(input.Get()); slot.sampled.Swap(retained);
-            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-            view.Format=state.srgbSample?DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:DXGI_FORMAT_B8G8R8A8_UNORM;
-            view.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D; view.Texture2D.MipLevels=1;
-            view.Shader4ComponentMapping=state.forceOpaque ?
-                D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_0,
-                    D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_1,D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_2,
-                    D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1) : D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            Device()->CreateShaderResourceView(input.Get(),&view,slot.srv->GetCPUDescriptorHandleForHeapStart());
+            auto* texture=sample?sample->resource.Get():input.Get();
+            Com<ID3D12Resource> retained(texture); slot.sampled.Swap(retained);
+            const auto pixel=sample?sourceFormat:state.srgbSample?DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:DXGI_FORMAT_B8G8R8A8_UNORM;
+            const auto view=FilmView(pixel,state.forceOpaque);
+            Device()->CreateShaderResourceView(texture,&view,slot.srv->GetCPUDescriptorHandleForHeapStart());
             Device()->CreateSampler(&state.sampler,slot.sampler->GetCPUDescriptorHandleForHeapStart());
             ID3D12DescriptorHeap* heaps[]{slot.srv.Get(),slot.sampler.Get()};
             const auto& vp=state.viewport;
@@ -98,7 +107,7 @@ public:
             cmd->OMSetRenderTargets(1,&rtv,FALSE,nullptr);
             cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST); cmd->IASetVertexBuffers(0,1,&vb);
             cmd->DrawInstanced(6,1,0,0);
-        });
+        },nullptr,executed,12,sample.get());
         if(drawn && changing) {stamp=decoded.stamp;++uploads;}
         return drawn;
     }
@@ -164,8 +173,24 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         if (!d || !movie || type!=D3DPT_TRIANGLEFAN || prims!=2 || !verts || stride!=sizeof(Vertex)) return Decline("Missing film texture or unexpected draw geometry");
         if (movie!=decoded.texture) return Decline("No matching decoded movie frame");
+        return DrawLocked(d,movie,static_cast<const Vertex*>(verts),nullptr,0);
+    }
+    bool DrawGpuTexture(IDirect3DDevice9* d, IDirect3DTexture9* movie, IDirect3DTexture9* frame, const Vertex* quad,
+                        UINT64 revision = 0) noexcept {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!d || !movie || !frame || !quad || frame==movie) return Decline("Missing GPU video texture");
+        Com<IDirect3DSurface9> surface;
+        if (FAILED(frame->GetSurfaceLevel(0,surface.Put()))) return Decline("GPU video surface unavailable");
+        const bool result=DrawLocked(d,movie,quad,surface.Get(),revision);
+        if (result) ++gpuDraws;
+        return result;
+    }
+private:
+    bool DrawLocked(IDirect3DDevice9* d, IDirect3DTexture9* movie, const Vertex* quad, IDirect3DSurface9* gpuSource,
+                    UINT64 revision) noexcept {
         if (failedDevice==d && GetTickCount64()<retryDeviceAfter) return false;
         bool creating=false;
+        bool executed=false;
         try {
             Com<IDirect3DBaseTexture9> bound;
             if (FAILED(d->GetTexture(0,bound.Put())) || bound.Get()!=movie) return Decline("Movie is not bound on sampler 0");
@@ -177,20 +202,21 @@ public:
             D3DSURFACE_DESC desc{},source{};
             if (FAILED(d->QueryInterface(scene_hud::InteropId,interop.AsVoid()))) return Decline("D3D9 device does not expose D3D9On12 interop");
             if (FAILED(d->GetRenderTarget(0,dest.Put())) || FAILED(dest->GetDesc(&desc)) ||
-                FAILED(movie->GetLevelDesc(0,&source))) return Decline("Game movie target or source unavailable");
+                FAILED(gpuSource?gpuSource->GetDesc(&source):movie->GetLevelDesc(0,&source)))
+                return Decline("Game movie target or source unavailable");
             if (source.Format!=D3DFMT_A8R8G8B8 && source.Format!=D3DFMT_X8R8G8B8) return Decline("Unexpected decoded movie format");
             state.forceOpaque=source.Format==D3DFMT_X8R8G8B8;
-            state.constants[22]=float(source.Width)/decoded.width;
-            state.constants[23]=float(source.Height)/decoded.height;
+            state.constants[22]=gpuSource?1.f:float(source.Width)/decoded.width;
+            state.constants[23]=gpuSource?1.f:float(source.Height)/decoded.height;
             Com<ID3D12Device> device;
             Require(interop->GetD3D12Device(__uuidof(ID3D12Device),device.AsVoid()),"Get movie device");
-            const auto* quad=static_cast<const Vertex*>(verts);
             if (backend==VulkanBackend) {
 #ifdef UNLIMITED_MOVIE_VULKAN
                 if (!gpuVk || device.Get()!=gpuVk->Device()) {
                     creating=true;gpuVk=std::make_unique<GpuVk>(device.Get());creating=false;
                 }
-                if (!gpuVk->Draw(interop.Get(),dest.Get(),desc,state,quad,decoded)) return Decline("Vulkan movie target or free frame unavailable");
+                if (!gpuVk->Draw(interop.Get(),dest.Get(),desc,state,quad,decoded,gpuSource,revision,&executed))
+                    return Decline("Vulkan movie source or free frame unavailable");
 #else
                 return Decline("Build omitted Vulkan headers");
 #endif
@@ -198,12 +224,14 @@ public:
                 if (!gpu11 || device.Get()!=gpu11->Device()) {
                     creating=true;gpu11=std::make_unique<Gpu11>(device.Get());creating=false;
                 }
-                if (!gpu11->Draw(interop.Get(),dest.Get(),desc,state,quad,decoded)) return Decline("D3D11 movie target or free frame unavailable");
+                if (!gpu11->Draw(interop.Get(),dest.Get(),desc,state,quad,decoded,gpuSource,revision,&executed))
+                    return Decline("D3D11 movie source or free frame unavailable");
             } else if (backend==12) {
                 if (!gpu || device.Get()!=gpu->Device()) {
                     creating=true;gpu=std::make_unique<Gpu>(device.Get());creating=false;
                 }
-                if (!gpu->Draw(interop.Get(),dest.Get(),desc,state,quad,decoded)) return Decline("D3D12 movie target or free frame unavailable");
+                if (!gpu->Draw(interop.Get(),dest.Get(),desc,state,quad,decoded,gpuSource,&executed))
+                    return Decline("D3D12 movie source or free frame unavailable");
             } else return Decline("Compatibility movie backend selected");
             error=S_OK;declined=nullptr;errorText[0]=0;failedDevice=nullptr;
             ++draws;
@@ -216,9 +244,17 @@ public:
         // Retry missing runtime capabilities occasionally. Recreating a failed
         // graphics device for every film draw stalls the compatibility path.
         if (creating || error==E_OUTOFMEMORY) { failedDevice=d;retryDeviceAfter=GetTickCount64()+5000; }
-        return false;
+        return executed;
     }
+public:
     UINT64 DrawCount() const {return draws;}
+    UINT64 GpuDrawCount() const {return gpuDraws;}
+    UINT64 GpuCopyCount() const {
+#ifdef UNLIMITED_MOVIE_VULKAN
+        if (gpuVk) return gpuVk->GpuCopyCount();
+#endif
+        return gpu11?gpu11->GpuCopyCount():0;
+    }
     UINT64 UploadCount() const {
 #ifdef UNLIMITED_MOVIE_VULKAN
         if(gpuVk) return gpuVk->uploads;
@@ -246,7 +282,7 @@ private:
     std::unique_ptr<GpuVk> gpuVk;
 #endif
     int backend=12;
-    UINT64 draws=0;
+    UINT64 draws=0,gpuDraws=0;
     HRESULT error=S_OK;
     char errorText[192]{};
     const char* declined=nullptr;
