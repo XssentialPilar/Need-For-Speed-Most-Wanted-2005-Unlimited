@@ -4,6 +4,8 @@
 
 The patch integrates compatible Xbox 360 and remastered assets into the PC game's own loading and rendering systems. It also extends local split screen and adds DISCX, modern display controls, and protection against save corruption.
 
+Unlimited is designed and optimized for smooth play across a range of PCs, from entry-level systems to high-end gaming rigs. You can tune the 3D rendering workload independently of the HUD, so menus and instruments stay sharp as you lower scene resolution. [Find settings for your PC](#performance-settings-for-your-pc)
+
 [Full Edition on Google Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [Latest GitHub release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
 
 ## Stable release 1.1.0
@@ -39,6 +41,21 @@ Unlimited builds on Abdullah374's restoration of the PC split-screen code and hi
 ### Stability, performance and load times
 
 Unlimited fixes a crash during save error handling, improves texture streaming during graphics resets, and groups resource reads to reduce loading overhead. In the beta's tested DirectX 9 setup, median menu frame time fell from 16.67 ms to 5.55 ms with vertical sync on, and time to gameplay fell from 4.32 s to 4.21 s with vertical sync off and a warm file cache. Work continues on stability, frame pacing and load times across hardware and graphics settings. [Beta measurements and test conditions](docs/verification-1.1.0-beta.1.md)
+
+### Performance settings for your PC
+
+> **Tip for very low-end PCs**
+> If the frame rate fluctuates throughout a race, try **Video → Frame limit → 30 FPS**. Choosing a limit your PC can sustain may improve frame pacing and reduce GPU load. If the game often drops below 30 FPS, lower **Video → Advanced → Advanced effects → Resolution scale** and test the same race again.
+
+| Hardware | Suggested starting point |
+| --- | --- |
+| Entry-level | Start with **0.8** resolution scale and **30 FPS**. Try **40 FPS** if your PC maintains it through traffic and pursuits. |
+| Mid-range | Try **1.0** scale and **60 FPS**. If performance dips in split screen, reduce the scene scale and check each player's view. |
+| High-end | Start at **1.0** and try **90** or **144 FPS** on a compatible display. Increase the scale above **1.0** for finer detail if your GPU has headroom. |
+
+**Automatic lightweight rendering** activates when the game detects four or fewer available logical processors, 6 GiB or less of system RAM, or less than 2 GiB of dedicated graphics memory. It defaults to **0.8** scene scale and reduces the sampling resolution of several ambient occlusion effects. With this mode active, the **Automatic** frame limit targets 60 FPS. You can still select a lower cap manually.
+
+These settings are starting points. Test them during a pursuit or a split-screen race, where the workload can differ from the menus. [Display settings and manual overrides](docs/player-guide.md#display-and-performance)
 
 ## Downloads and setup
 
