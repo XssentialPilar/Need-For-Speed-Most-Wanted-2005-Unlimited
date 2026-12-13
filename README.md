@@ -1,10 +1,12 @@
 # Need for Speed Most Wanted 2005 Unlimited
 
-**Unlimited is an unofficial engine patch for Need for Speed: Most Wanted (2005), PC 1.3, developed by XssentialPilar.** It is for players who want Rockport to feel the way it did in 2005, with the Xbox 360 edition as the visual reference. Higher-resolution textures, refined shadows, and camera effects are tuned to preserve the original art direction, color palette, and atmosphere.
+**Our goal is to make Unlimited playable on any PC that can run the original game.** We designed and optimized the mod for everything from very low-end PCs to high-end gaming rigs. [Find settings for your PC](#performance-settings-for-your-pc)
+
+Unlimited is an unofficial engine patch for Need for Speed: Most Wanted (2005), PC 1.3, developed by XssentialPilar. It is for players who want Rockport to feel the way it did in 2005, with the Xbox 360 edition as the visual reference. Higher-resolution textures, refined shadows, and camera effects are tuned to preserve the original art direction, color palette, and atmosphere.
 
 The patch integrates compatible Xbox 360 and remastered assets into the PC game's own loading and rendering systems. It also extends local split screen and adds DISCX, modern display controls, and protection against save corruption.
 
-Unlimited is designed and optimized for smooth play across a range of PCs, from entry-level systems to high-end gaming rigs. You can tune the 3D rendering workload independently of the HUD, so menus and instruments stay sharp as you lower scene resolution. [Find settings for your PC](#performance-settings-for-your-pc)
+You can tune the 3D rendering workload independently of the HUD, so menus and instruments stay sharp as you lower scene resolution.
 
 [Full Edition on Google Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [Latest GitHub release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/latest) · [Player guide](docs/player-guide.md) · [Changelog](CHANGELOG.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
 
