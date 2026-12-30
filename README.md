@@ -9,7 +9,6 @@ Race through Rockport with up to three friends on one PC. Bring Xbox 360 lightin
 | What you need | Download | What changes |
 | --- | --- | --- |
 | First install, repair or optional resources | [**Unlimited Manager**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) · 262.2 MB | Installs the essentials by default. Works on its own. |
-| Steering fix for an official 1.1.0 or 1.1.1 installation | [**Core Update**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Core-Update-1.1.2.exe) · 3.5 MB | Checks and backs up `d3d9.dll`, then replaces only that file. |
 
 [Installation in 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Installation-Guides-1.1.2.zip) · [SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt) · [Release notes](docs/releases/v1.1.2.md) · [Player guide](docs/player-guide.md)
 
