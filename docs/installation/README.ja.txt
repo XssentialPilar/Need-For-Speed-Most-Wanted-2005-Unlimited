@@ -12,7 +12,17 @@ PC 1.3   /   speed.exe
 ゲームを終了し、セーブデータをバックアップして、speed.exe のあるフォルダーを指定します。追加リソースを使う場合は元の ZIP を展開せず Manager と同じフォルダーに置くか、参照ボタンで選びます。選べるのは一つだけです。二つの ZIP は別途配布されます。
 
   • 基本ファイルのみ
-  • Pure 360 Package.zip
-  • Xtreme Package.zip
+  • Pure 360 Package.zip   ·   配布中   ·   8.17 GB
+  • Xtreme Package.zip     ·   未配布
+
+Pure 360 Package   /   Google Drive   /   PURE-360.url
+Google ドライブからできるだけ高速にダウンロードするには、JDownloader 2 をおすすめします。下のファイルリンクを JDownloader に貼り付け、ZIP は展開せずに保存してください。速度は回線状況や Google ドライブの制限によって変わります。
+
+Pure 360 Package.zip
+https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk
+SHA-256   ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd
+
+JDownloader 2
+https://jdownloader.org/download/index
 
 画面分割時、キーを押すとすぐに曲がり始め、押し続けると舵角が増します。 Pure 360 には Xbox のグラフィックと路面、HD メニュー、音楽、エンジン音、VP6 映像、リマスター車両が含まれます。Xtreme はさらに 4K 映像、4K/8K テクスチャを追加します。

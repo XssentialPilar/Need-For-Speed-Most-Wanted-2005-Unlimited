@@ -18,7 +18,11 @@ On 64-bit Windows the Manager can enable Large Address Aware on a recognized ori
 
 ### Resource profiles
 
-**Pure 360** adds the console track, EA TRAX, VP6 cinematics, 209 remastered vehicle files and the 295-file HD interface. **Xtreme** adds the high-resolution texture and road banks plus 4K HEVC companions. Both ZIPs are distributed separately. [Compare the contents](../README.md#choose-your-resources).
+[**Pure 360 Package**](https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk) · 8.17 GB · [Google Drive folder](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?hl=es)
+
+For the best available download speed from Google Drive, we recommend [JDownloader 2](https://jdownloader.org/download/index). Copy the **Pure 360** file link into JDownloader and keep the ZIP intact. Speed depends on your connection and Google Drive limits.
+
+**Pure 360** adds the console track, EA TRAX, VP6 cinematics, 209 remastered vehicle files and the 295-file HD interface. **Xtreme** (not yet available) adds the high-resolution texture and road banks plus 4K HEVC companions. Choose one resource pack at a time. [Compare the contents](../README.md#choose-your-resources).
 
 For a new installation, Pure starts with High textures and Xtreme with Ultra. Both select Xbox 360 effects and track rendering under DirectX 9. Check these options manually when keeping an existing INI. To use the PC track if a race fails to load, set `X360Track=0` under `[Graphics]` in `NFSMW-Unlimited.ini` and restart.
 
@@ -30,6 +34,12 @@ Run this command in the download folder. Compare the result with the matching li
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Manager-1.1.2.exe'
+```
+
+The Manager verifies Pure 360 automatically. To check the optional ZIP yourself, run the following command and compare the result with `ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd`.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Pure 360 Package.zip'
 ```
 
 ### If Setup reports a problem

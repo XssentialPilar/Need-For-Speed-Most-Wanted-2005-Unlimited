@@ -1,2 +1,2 @@
 f4ae0b65dc1d50c4a7e86bf5a77419786d3297db4b17df5defae8e33cb91d7c8  Unlimited-Manager-1.1.2.exe
-adffa2c16d6d5547adea39bbea6d45f9b85ce7fb9fa1b17bb01ab8d5d2868c85  Unlimited-Installation-Guides-1.1.2.zip
+d47c0cd6248a684e9f83a80dbe6b560c808645c05bb8f75347560fdb689eb432  Unlimited-Installation-Guides-1.1.2.zip

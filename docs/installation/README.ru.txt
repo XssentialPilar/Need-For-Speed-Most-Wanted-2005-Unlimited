@@ -18,8 +18,20 @@ PC 1.3   /   speed.exe
 к нему. Выберите только один пакет. Архивы распространяются отдельно.
 
   • Только основные файлы
-  • Pure 360 Package.zip
-  • Xtreme Package.zip
+  • Pure 360 Package.zip   ·   Доступен   ·   8.17 GB
+  • Xtreme Package.zip     ·   Пока недоступен
+
+Pure 360 Package   /   Google Drive   /   PURE-360.url
+Для скачивания с Google Диска на максимально доступной скорости рекомендуем
+JDownloader 2. Вставьте ссылку на файл в JDownloader и не распаковывайте ZIP. Скорость
+зависит от вашего соединения и ограничений Google Диска.
+
+Pure 360 Package.zip
+https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk
+SHA-256   ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd
+
+JDownloader 2
+https://jdownloader.org/download/index
 
 На разделённом экране поворот начинается сразу и усиливается при удержании. В Pure 360
 входят графика и дороги Xbox, HD-меню, музыка, звуки моторов, ролики VP6 и обновлённые

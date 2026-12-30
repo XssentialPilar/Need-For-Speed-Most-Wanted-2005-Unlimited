@@ -18,8 +18,20 @@ speed.exe. Plaats voor extra bestanden de originele ZIP naast de Manager of zoek
 via Bladeren. Kies één pakket. De twee ZIP-bestanden worden apart verspreid.
 
   • Alleen basisbestanden
-  • Pure 360 Package.zip
-  • Xtreme Package.zip
+  • Pure 360 Package.zip   ·   Beschikbaar   ·   8.17 GB
+  • Xtreme Package.zip     ·   Nog niet beschikbaar
+
+Pure 360 Package   /   Google Drive   /   PURE-360.url
+Voor de hoogst haalbare downloadsnelheid via Google Drive raden we JDownloader 2 aan.
+Plak de bestandslink in JDownloader en pak het ZIP-bestand niet uit. De snelheid hangt
+af van je verbinding en de limieten van Google Drive.
+
+Pure 360 Package.zip
+https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk
+SHA-256   ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd
+
+JDownloader 2
+https://jdownloader.org/download/index
 
 Bij gesplitst scherm reageert het stuur meteen en draait het verder als je de toets
 ingedrukt houdt. Pure 360 bevat Xbox-beelden en asfalt, HD-menu’s, muziek,

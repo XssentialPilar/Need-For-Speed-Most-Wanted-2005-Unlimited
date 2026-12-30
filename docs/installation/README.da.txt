@@ -18,8 +18,20 @@ For at tilføje ressourcer skal du placere den oprindelige ZIP-fil ved siden af 
 eller finde den med Gennemse. Vælg kun én pakke. Arkiverne distribueres separat.
 
   • Kun grundfiler
-  • Pure 360 Package.zip
-  • Xtreme Package.zip
+  • Pure 360 Package.zip   ·   Tilgængelig   ·   8.17 GB
+  • Xtreme Package.zip     ·   Endnu ikke tilgængelig
+
+Pure 360 Package   /   Google Drive   /   PURE-360.url
+For at få den bedst mulige downloadhastighed fra Google Drive anbefaler vi JDownloader
+2. Indsæt fillinket i JDownloader, og lad ZIP-filen være pakket. Hastigheden afhænger
+af din forbindelse og begrænsningerne i Google Drive.
+
+Pure 360 Package.zip
+https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk
+SHA-256   ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd
+
+JDownloader 2
+https://jdownloader.org/download/index
 
 På delt skærm reagerer styringen med det samme og øges, når tasten holdes nede. Pure
 360 indeholder Xbox-grafik og asfalt, HD-menuer, musik, motorlyde, VP6-film og

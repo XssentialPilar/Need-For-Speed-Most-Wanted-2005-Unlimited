@@ -182,16 +182,18 @@ def check_guides():
     manager = EXE.replace(' ', '-')
     entries = (docs / 'checksums/v1.1.2.txt').read_text(encoding='ascii').splitlines()
     assert [line.split('  ')[1] for line in entries] == [manager, 'Unlimited-Installation-Guides-1.1.2.zip']
-    shortcuts = {'DOWNLOAD.url': manager, 'SHA256-GITHUB.url': 'SHA256SUMS.txt'}
-    assert {p.name for p in guides.glob('*.url')} == set(shortcuts)
-    for name, target in shortcuts.items():
-        url = (guides / name).read_text(encoding='ascii').strip().splitlines()[-1]
-        assert url.endswith('/releases/download/v1.1.2/' + target), name
+    shortcuts = {p.name: p.read_text(encoding='ascii').splitlines()[1].removeprefix('URL=')
+                 for p in guides.glob('*.url')}
+    assert set(shortcuts) == {'DOWNLOAD.url', 'SHA256-GITHUB.url', 'PURE-360.url'}
+    assert shortcuts['DOWNLOAD.url'].endswith('/releases/download/v1.1.2/' + manager)
+    assert shortcuts['SHA256-GITHUB.url'].endswith('/releases/download/v1.1.2/SHA256SUMS.txt')
+    assert shortcuts['PURE-360.url'].startswith('https://drive.google.com/file/d/')
     languages = sorted(guides.glob('README.??.txt'))
     assert len(languages) == 12
     for path in [guides / 'README.md', *languages]:
         text = path.read_text(encoding='utf-8-sig')
         assert set(re.findall(r'[\w.-]+\.url\b', text, re.I)) == set(shortcuts), path
+        assert shortcuts['PURE-360.url'] in text and 'https://jdownloader.org/download/index' in text, path
         executables = set(re.findall(r'[\w.-]+\.exe\b', text, re.I))
         assert manager in executables and executables <= {manager, 'speed.exe'}, path
 

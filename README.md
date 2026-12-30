@@ -4,9 +4,13 @@
 
 Race through Rockport with up to three friends on one PC. Bring Xbox 360 lighting to the streets, play your library through DISCX and adjust 3D resolution independently of the HUD. Unlimited is an unofficial patch by **XssentialPilar** for **Need for Speed Most Wanted (2005), Windows PC 1.3**. The game must already be installed.
 
-## Download 1.1.2
+## Downloads
 
 [**Download Unlimited Manager 1.1.2**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) · 262.2 MB · Windows PC 1.3
+
+[**Pure 360 Package**](https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk) · 8.17 GB · [Google Drive folder](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?hl=es) · Optional resources
+
+For the best available download speed from Google Drive, we recommend [JDownloader 2](https://jdownloader.org/download/index). Copy the **Pure 360** file link into JDownloader and keep the ZIP intact. Speed depends on your connection and Google Drive limits.
 
 [Installation in 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Installation-Guides-1.1.2.zip) · [SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt) · [Release notes](docs/releases/v1.1.2.md) · [Player guide](docs/player-guide.md)
 
@@ -22,7 +26,7 @@ Each player has a separate input curve. Analog sticks retain their travel. The g
 
 Close the game, back up your saves and point Manager at the folder containing `speed.exe`. **Essentials only** is preselected, even with both archives present. For an optional pack, keep the ZIP intact beside the EXE or use **Browse**. Select **one** pack and review the summary before installation.
 
-> The optional resource ZIPs will be published separately. The Manager works without them. They have no version number and contain no installer.
+> **Xtreme Package** is not available yet. You can install the essentials with the Manager alone or add Pure 360 now.
 
 | Component | Essentials | Pure 360 Package | Xtreme Package |
 | --- | :---: | :---: | :---: |
