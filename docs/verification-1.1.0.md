@@ -13,7 +13,7 @@ The two SHA-256 values reported by Drive matched the local Full build. All three
 
 ## Scope
 
-These checks cover installer output. Physical controller coverage, graphics quality during races and frame rates on other machines require separate testing. See the [controller lab](../controller-lab/README.md) for device checks and the [renderer lab](../renderer-lab/README.md) for graphics tests.
+These checks cover installer output. Physical controller coverage, graphics quality during races and frame rates on other machines require separate testing. See the [controller lab](../tests/controllers/README.md) for device checks and the [renderer lab](renderer/README.md) for graphics tests.
 
 ## Repeating the Compact and Console Update checks
 

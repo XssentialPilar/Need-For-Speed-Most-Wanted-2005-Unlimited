@@ -15,7 +15,7 @@ Compact, Full and Console Update reuse the same verified decoder and source dire
 Run from this directory with PowerShell, Git for Windows, and LLVM-MinGW:
 
 ```powershell
-.uild.ps1 -Destination ../../dist/discx-codec
+./build.ps1 -Destination ../../dist/discx-codec
 ```
 
 The recipe enables local audio formats and disables networking, GPL components, and nonfree components. The build verifies the FFmpeg source archive before compiling and creates the decoder and source bundle in a `Discx` subdirectory of the destination.

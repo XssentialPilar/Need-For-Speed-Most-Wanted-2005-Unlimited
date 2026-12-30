@@ -256,7 +256,7 @@ try {
             throw 'The staged runtime does not match the requested SHA-256.'
         }
     } else {
-        & (Join-Path $project 'build.ps1') -OutputFile $runtime -XboxGlobal $XboxGlobal -XboxMaterials $materials -XboxBarriers $console -XboxPlatformLights $platformLights -XboxWorldGlobal $worldGlobal -HevcInclude $HevcInclude
+        & (Join-Path $project 'src/build.ps1') -OutputFile $runtime -XboxGlobal $XboxGlobal -XboxMaterials $materials -XboxBarriers $console -XboxPlatformLights $platformLights -XboxWorldGlobal $worldGlobal -HevcInclude $HevcInclude
     }
     $aoVendor = Join-Path $project 'third-party/ambient-occlusion'
     $aoDestination = Join-Path $stage 'AmbientOcclusion'
@@ -303,7 +303,7 @@ try {
         & (Join-Path $project 'third-party/discx-codec/build.ps1') -Destination $stage
     }
     $setupDll = Join-Path $stage 'unlimited-setup-private.dll'
-    & i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $PSScriptRoot 'setup_private.c') (Join-Path $PSScriptRoot 'setup_private.def') -lkernel32 -lbcrypt -lgdi32 -o $setupDll
+    & i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $PSScriptRoot 'native/setup_private.c') (Join-Path $PSScriptRoot 'native/setup_private.def') -lkernel32 -lbcrypt -lgdi32 -o $setupDll
     if ($LASTEXITCODE) { throw "Setup DLL compilation failed ($LASTEXITCODE)" }
 
     if (-not $ConsoleUpdateOnly -and -not (Test-Path -LiteralPath (Join-Path $LegacyUcrt 'ucrtbase.dll') -PathType Leaf)) { throw "Missing the Windows SDK x86 UCRT redistributable: $LegacyUcrt" }

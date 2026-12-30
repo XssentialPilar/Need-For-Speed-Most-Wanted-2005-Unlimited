@@ -17,9 +17,9 @@
 #include <map>
 #include "game.h"
 #include "integration.hpp"
-#include "../../nfs_settings.hpp"
-#include "../../nfs_discx.hpp"
-#include "../../nfs_pad_prompts.hpp"
+#include "../../src/runtime/nfs_settings.hpp"
+#include "../../src/media/nfs_discx.hpp"
+#include "../../src/input/nfs_pad_prompts.hpp"
 #include "split_hud_layout.hpp"
 #include "split_map_tiles.hpp"
 

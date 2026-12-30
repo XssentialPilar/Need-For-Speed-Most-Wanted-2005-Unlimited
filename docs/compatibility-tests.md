@@ -24,7 +24,7 @@ The second command builds the private Setup DLL and a small probe. With both tra
 
 ## Display targets and adapter modes
 
-[test_display_targets.ps1](../tests/test_display_targets.ps1) checks the hashes of the supplied game and renderer images and compiles [display_targets.cpp](../tests/display_targets.cpp) in a temporary directory. Use the original `speed.exe` and the Large Address Aware (LAA) copy from the reference installation in separate runs.
+[test_display_targets.ps1](../tests/test_display_targets.ps1) checks the hashes of the supplied game and renderer images and compiles [display_targets.cpp](../tests/runtime/display_targets.cpp) in a temporary directory. Use the original `speed.exe` and the Large Address Aware (LAA) copy from the reference installation in separate runs.
 
 ```powershell
 $world = 'C:/QA/Reference110/UnlimitedCommunity/World360.dll'
@@ -32,14 +32,14 @@ $world = 'C:/QA/Reference110/UnlimitedCommunity/World360.dll'
 ./tests/test_display_targets.ps1 -GameExe C:/QA/Reference110/speed.exe -WorldDll $world
 ```
 
-The test maps the images without running either entry point. It exercises their native size calculations and the current [display code](../nfs_display_targets.hpp) against a hidden Direct3D 9 device. It starts with an 800 × 600 viewport on a 1920 × 1200 backbuffer. Check that the first readback reports 1,824,000 uncovered pixels and every corrected readback reports zero.
+The test maps the images without running either entry point. It exercises their native size calculations and the current [display code](../src/display/nfs_display_targets.hpp) against a hidden Direct3D 9 device. It starts with an 800 × 600 viewport on a 1920 × 1200 backbuffer. Check that the first readback reports 1,824,000 uncovered pixels and every corrected readback reports zero.
 
 The test cycles through ten sizes including portrait, ultrawide and 4K. It performs two resets per size and supported sampling mode and checks all six game resolution slots after each reset. It skips unsupported multisampling modes and only uses 4K with multisampling off. The [reference GPU results](verification-1.1.1.md#display-size-at-startup-and-after-a-reset) give counts for one device. Other adapters can produce different totals.
 
-Use the separate [adapter test](../tests/test_adapter_modes.cpp) to check native and manual modes, refresh rates, fallback to another adapter and recovery after failed resolution updates. It simulates adapter data without a graphics device or game files.
+Use the separate [adapter test](../tests/runtime/test_adapter_modes.cpp) to check native and manual modes, refresh rates, fallback to another adapter and recovery after failed resolution updates. It simulates adapter data without a graphics device or game files.
 
 ```powershell
-i686-w64-mingw32-clang++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-function -static tests/test_adapter_modes.cpp -o "$env:TEMP/mw-adapter.exe"
+i686-w64-mingw32-clang++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-function -static tests/runtime/test_adapter_modes.cpp -o "$env:TEMP/mw-adapter.exe"
 & "$env:TEMP/mw-adapter.exe"
 ```
 
@@ -49,11 +49,11 @@ Place a copy of the tested DLL in a separate test directory alongside the graphi
 
 ```powershell
 $flags = @('-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-static')
-i686-w64-mingw32-clang++ @flags tests/graphics_exports.cpp -ld3d9 -o C:/QA/exports.exe
+i686-w64-mingw32-clang++ @flags tests/runtime/graphics_exports.cpp -ld3d9 -o C:/QA/exports.exe
 & C:/QA/exports.exe
-i686-w64-mingw32-clang++ @flags tests/split_performance.cpp -o C:/QA/split.exe
+i686-w64-mingw32-clang++ @flags tests/runtime/split_performance.cpp -o C:/QA/split.exe
 & C:/QA/split.exe
-i686-w64-mingw32-clang++ @flags renderer-lab/test_material_occlusion.cpp -ld3d9 -ldxguid -luuid -lgdi32 -ld3dcompiler -o C:/QA/mask.exe
+i686-w64-mingw32-clang++ @flags tests/renderer/materials/test_material_occlusion.cpp -ld3d9 -ldxguid -luuid -lgdi32 -ld3dcompiler -o C:/QA/mask.exe
 & C:/QA/mask.exe --mask-stream C:/QA/Reference110/UnlimitedCommunity
 ```
 
@@ -107,9 +107,9 @@ Use LLVM-MinGW from the repository root. The split-screen test polls the product
 
 ```powershell
 $flags = @('-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-static')
-i686-w64-mingw32-clang++ @flags controller-lab/test_split_input.cpp -o "$env:TEMP/mw-split.exe"
+i686-w64-mingw32-clang++ @flags tests/controllers/test_split_input.cpp -o "$env:TEMP/mw-split.exe"
 & "$env:TEMP/mw-split.exe"
-i686-w64-mingw32-clang++ @flags controller-lab/test_pad_route.cpp -ldxguid -o "$env:TEMP/mw-pad.exe"
+i686-w64-mingw32-clang++ @flags tests/controllers/test_pad_route.cpp -ldxguid -o "$env:TEMP/mw-pad.exe"
 & "$env:TEMP/mw-pad.exe" --mapper-only
 ./tests/test_tachometer.ps1 -GameExe C:/QA/PC13/speed.exe
 ```

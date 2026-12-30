@@ -43,7 +43,7 @@ def main():
                 total += 1
     print(f'{total} previews, {callbacks} routes, {len(margins)} measured buttons, '
           f'minimum spare width {min(w for w, h in margins)} px, height {min(h for w, h in margins)} px')
-    html = Path(__file__).with_name('installer_gallery.html').read_text(encoding='utf-8')
+    html = (Path(__file__).parent / 'installer/installer_gallery.html').read_text(encoding='utf-8')
     (args.output / 'index.html').write_text(html, encoding='utf-8')
 
 

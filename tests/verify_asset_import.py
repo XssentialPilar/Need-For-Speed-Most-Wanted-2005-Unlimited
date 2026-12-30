@@ -129,10 +129,10 @@ def main():
         dll = root / 'unlimited-setup-private.dll'
         subprocess.run(['i686-w64-mingw32-clang.exe', '-std=c17', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-nostdlib', '-shared', '-fno-stack-protector', '-Wl,--entry,_DllMain@12',
-                        'installer/setup_private.c', 'installer/setup_private.def', '-lkernel32',
+                        'installer/native/setup_private.c', 'installer/native/setup_private.def', '-lkernel32',
                         '-lbcrypt', '-lgdi32', '-o', dll], cwd=repo, check=True)
         script = root / 'fixture.iss'
-        fixture = FIXTURE.replace('@IMPORT@', str(repo / 'installer/AssetImport.iss'))
+        fixture = FIXTURE.replace('@IMPORT@', str(repo / 'installer/include/AssetImport.iss'))
         script.write_text(fixture.replace('@FIRST@', hashlib.sha256(hd[0]).hexdigest()), encoding='utf-8-sig')
         subprocess.run([args.compiler, '/Q', script], cwd=root, check=True)
         (source / names[0]).chmod(stat.S_IREAD)

@@ -59,7 +59,7 @@ Police and Speedbreaker are disabled in split-screen races. Tollbooth is solo on
 
 The seven illustrated changes use edited solo gameplay captures. The installer preview shows the actual wizard. [How the artwork was made](installer/artwork/README.md#rockport-photography-and-lettering)
 
-Unlimited converts console textures, garage assets and lighting data into resources the PC engine can load. Adjust **Bloom** and **Lens Flare** independently, choose shadows up to 4096 pixels and switch between fullscreen, borderless and windowed play. On compatible Spanish installations, Standard also pairs the 4K EA opening with its matching 119-frame VP6 for localized audio and timing. [Xbox 360 integration](xbox-360-integration.md)
+Unlimited converts console textures, garage assets and lighting data into resources the PC engine can load. Adjust **Bloom** and **Lens Flare** independently, choose shadows up to 4096 pixels and switch between fullscreen, borderless and windowed play. On compatible Spanish installations, Standard also pairs the 4K EA opening with its matching 119-frame VP6 for localized audio and timing. [Xbox 360 integration](docs/xbox-360-integration.md)
 
 Version 1.1.1 keeps the startup quality preset from switching the game back to a smaller resolution. The Xbox 360 renderer now sizes its buffers to the active DirectX 9 output after startup and display resets. This addresses a case where the garage and menus occupied only the upper-left corner. DirectX 11, DirectX 12 and Vulkan presentation remain experimental.
 
@@ -87,11 +87,12 @@ Automatic lightweight rendering starts at 0.8 scale and reduces ambient occlusio
 
 - [Save recovery](docs/save-recovery.md) explains how Unlimited checks writes, keeps profile revisions and recovers a damaged save.
 - [Report a problem](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/issues/new) with the game version, graphics settings, track and player count. For steering issues, include the device and keys or buttons involved. Remove personal paths from logs.
+- [Runtime source map](src/README.md) / [Installer components](installer/README.md) / [Test index](tests/README.md)
 - [Build from source](docs/build.md) on Windows. Start with `./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/runtime-dev` for a development installer. [Standard builds](docs/build.md#standard-all-in-one-installer) require additional game and asset inputs.
-- [1.1.1 verification](docs/verification-1.1.1.md) · [Reproduce the checks](docs/compatibility-tests.md) · [Renderer lab](renderer-lab/README.md) · [Changelog](CHANGELOG.md)
+- [1.1.1 verification](docs/verification-1.1.1.md) · [Reproduce the checks](docs/compatibility-tests.md) · [Renderer lab](docs/renderer/README.md) · [Changelog](docs/CHANGELOG.md)
 
 ## Credits and licensing
 
 **XssentialPilar** develops Unlimited's original features, engine integrations, conversion tools and installer. The local multiplayer work builds on **Abdullah374**’s split-screen restoration and four-player hooks. The **Xbox 360 Stuff Pack 4.2 team** supplied the renderer, shaders and resources behind the console integration.
 
-The [MIT License](LICENSE) covers Unlimited's original code and documentation. Third-party code and assets retain their respective terms. [Full credits, upstream projects and licenses](CREDITS.md)
+The [MIT License](LICENSE) covers Unlimited's original code and documentation. Third-party code and assets retain their respective terms. [Full credits, upstream projects and licenses](docs/CREDITS.md)

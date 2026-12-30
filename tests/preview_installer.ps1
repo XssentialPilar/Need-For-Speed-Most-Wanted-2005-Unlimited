@@ -26,7 +26,7 @@ function Select-PreviewSection([string]$Source, [string]$From, [string]$Until) {
 # Keep the real languages, messages, tasks and painted controls. Embed the
 # meter DLL and three PNGs without bringing in any installation events.
 $script = [IO.File]::ReadAllText((Join-Path $installer 'Unlimited.iss'))
-$assets = [IO.File]::ReadAllText((Join-Path $installer 'AssetImport.iss'))
+$assets = [IO.File]::ReadAllText((Join-Path $installer 'include/AssetImport.iss'))
 $header = Select-PreviewSection $script '#ifndef BuildPayload' '[Files]'
 $header = $header.Replace('PrivilegesRequired=admin','PrivilegesRequired=lowest')
 $header = $header.Replace('ShowLanguageDialog=yes','ShowLanguageDialog=no')
@@ -60,13 +60,14 @@ $hook
 "@
 [IO.File]::WriteAllText((Join-Path $work 'preview.iss'), $preview, [Text.UTF8Encoding]::new($true))
 [IO.File]::WriteAllText((Join-Path $work 'empty.iss'), '')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer_preview.iss') -Destination $work
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer_callbacks.iss') -Destination $work
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer/installer_preview.iss') -Destination $work
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer/installer_callbacks.iss') -Destination $work
+$include = [IO.Directory]::CreateDirectory((Join-Path $work 'include')).FullName
 foreach ($source in 'Messages.iss','StudioMessages.iss') {
-    Copy-Item -LiteralPath (Join-Path $installer $source) -Destination $work
+    Copy-Item -LiteralPath (Join-Path $installer ('include/' + $source)) -Destination $include
 }
 # Main events run last, so register the original handler first as an event.
-$studio = [IO.File]::ReadAllText((Join-Path $installer 'StudioWizard.iss'))
+$studio = [IO.File]::ReadAllText((Join-Path $installer 'include/StudioWizard.iss'))
 $studio = $studio.Replace('ShellExecAsOriginalUser(', 'MockOpenFolder(')
 $studio = $studio.Replace("MsgBox(CustomMessage('Highlights'), mbInformation, MB_OK);", "MockHighlights(CustomMessage('Highlights'));")
 if ($studio -match 'ShellExecAsOriginalUser|MsgBox\s*\(\s*CustomMessage\s*\(\s*''Highlights''' -or
@@ -75,11 +76,11 @@ if ($studio -match 'ShellExecAsOriginalUser|MsgBox\s*\(\s*CustomMessage\s*\(\s*'
     throw 'The preview callbacks could not be isolated.'
 }
 $studio = $studio.Replace('procedure CurPageChanged(', "<event('CurPageChanged')>`r`nprocedure LayoutPreviewPage(")
-[IO.File]::WriteAllText((Join-Path $work 'StudioWizard.iss'), $studio, [Text.UTF8Encoding]::new($true))
+[IO.File]::WriteAllText((Join-Path $include 'StudioWizard.iss'), $studio, [Text.UTF8Encoding]::new($true))
 $artwork = [IO.Directory]::CreateDirectory((Join-Path $work 'artwork')).FullName
 Copy-Item -Path (Join-Path $installer 'artwork\*.png') -Destination $artwork
 $setupDll = Join-Path $work 'unlimited-setup-private.dll'
-& i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $installer 'setup_private.c') (Join-Path $installer 'setup_private.def') -lkernel32 -lbcrypt -lgdi32 -o $setupDll
+& i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $installer 'native/setup_private.c') (Join-Path $installer 'native/setup_private.def') -lkernel32 -lbcrypt -lgdi32 -o $setupDll
 if ($LASTEXITCODE) { throw "Preview DLL compilation failed ($LASTEXITCODE)" }
 & $Compiler /Q /DStandardBuild /DBuildPayload=. /DEmbeddedHudPayload=empty.iss /DStudioPreview=installer_preview.iss "/O$work" /FPreview (Join-Path $work 'preview.iss')
 if ($LASTEXITCODE) { throw "Preview compile failed: $LASTEXITCODE" }

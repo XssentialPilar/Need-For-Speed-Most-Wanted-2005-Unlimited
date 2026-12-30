@@ -20,7 +20,7 @@ The three [installer backgrounds](../installer/artwork/README.md) use two origin
 | --- | --- |
 | Languages | English, Spanish, French, German, Italian, Dutch, Portuguese, Polish, Russian, Japanese, Swedish and Danish. Checked 444 custom entries and 3,514 entries from Inno Setup 6.7.3. |
 | Layout | 324 offscreen renders. Each language covered six pages and three extra states under normal styling, 12-point dialog text and `/NOSTYLE`. The 936 button measurements left at least 30 px of spare width and 13 px of spare height in total on this PC. No clipping or overlap warnings. |
-| [Progress bar](../tests/studio_meter.c) | Each run checked 4,975 bitmaps, including 1,001 progress values at each of two sizes. The checks cover transparent margins, antialiased edges, premultiplied alpha, 50 segments, a fixed fill boundary during the highlight and GDI object release. |
+| [Progress bar](../tests/installer/studio_meter.c) | Each run checked 4,975 bitmaps, including 1,001 progress values at each of two sizes. The checks cover transparent margins, antialiased edges, premultiplied alpha, 50 segments, a fixed fill boundary during the highlight and GDI object release. |
 | Actions | 36 hidden wizard runs exercised folder validation, release notes, video selection and cancellation, progress and the final folder action. The test substitutes the external dialogs and Explorer. It checks missing game data, a preserved HUD and a failed install separately. |
 | Backend | Nine isolated asset transactions and eight publication cases exercised low space, file changes during installation, recovery and rollback. The publication tests passed under Windows PowerShell 5.1 and PowerShell 7. |
 

@@ -3,8 +3,8 @@
 #include <windows.h>
 #include <array>
 #include <cstdint>
-#include "../../nfs_discx.hpp"
-#include "../../nfs_pad_precision.hpp"
+#include "../../src/media/nfs_discx.hpp"
+#include "../../src/input/nfs_pad_precision.hpp"
 
 namespace unlimited_split_screen {
 constexpr std::uint32_t languageIconHash = 0x5c2b0010;

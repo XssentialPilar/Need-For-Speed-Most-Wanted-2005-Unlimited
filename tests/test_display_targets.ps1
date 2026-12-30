@@ -16,7 +16,7 @@ try {
     }
     [void][IO.Directory]::CreateDirectory($output)
     $test = Join-Path $output 'display.exe'
-    & i686-w64-mingw32-clang++.exe -std=c++17 -Wall -Wextra -Werror -O2 -static -municode '-Wl,--image-base,0x20000000' (Join-Path $PSScriptRoot 'display_targets.cpp') -ld3d9 -o $test
+    & i686-w64-mingw32-clang++.exe -std=c++17 -Wall -Wextra -Werror -O2 -static -municode '-Wl,--image-base,0x20000000' (Join-Path $PSScriptRoot 'runtime/display_targets.cpp') -ld3d9 -o $test
     if ($LASTEXITCODE) { throw 'Could not compile the display test.' }
     for ($attempt = 0; $attempt -lt 32; ++$attempt) {
         & $test $game $world

@@ -26,4 +26,4 @@ A conflict means that the byte content on disk changed after the game read it or
 
 The bundled PC and Xbox 360 visual databases are supported. A mod that changes career events, car identifiers or the save layout can need a separate migration. Keep your mod configuration with your backup. Copy both profile directories to a separate drive to protect against loss of the current disk. Deleting a profile through the game is intentional. A new profile with the same name starts a new recovery history.
 
-See the [release change log](../CHANGELOG.md) and [player guide](player-guide.md).
+See the [release change log](CHANGELOG.md) and [player guide](player-guide.md).

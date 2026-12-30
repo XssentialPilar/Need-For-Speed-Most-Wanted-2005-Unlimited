@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../nfs_race_hud_layout.hpp"
+#include "../../src/ui/nfs_race_hud_layout.hpp"
 
 namespace split_hud {
 

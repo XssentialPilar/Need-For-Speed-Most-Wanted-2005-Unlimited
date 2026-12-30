@@ -85,8 +85,8 @@ Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl"
 Name: "da"; MessagesFile: "compiler:Languages\Danish.isl"
 
-#include "Messages.iss"
-#include "StudioMessages.iss"
+#include "include\Messages.iss"
+#include "include\StudioMessages.iss"
 
 #ifdef EmbeddedHudPayload
 [Tasks]
@@ -244,10 +244,10 @@ end;
 #endif
 
 #ifndef ConsoleUpdateOnly
-#include "AssetImport.iss"
+#include "include\AssetImport.iss"
 #endif
 #ifdef EmbeddedVehicleArchives
-#include "VehicleImport.iss"
+#include "include\VehicleImport.iss"
 #endif
 
 #if Defined(EmbeddedNtscMovies) || Defined(EmbeddedHevcCatalog)
@@ -368,7 +368,7 @@ begin
 end;
 
 #ifdef StandardBuild
-#include "StudioWizard.iss"
+#include "include\StudioWizard.iss"
 #endif
 
 function NextButtonClick(PageID: Integer): Boolean;

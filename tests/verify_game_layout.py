@@ -51,9 +51,9 @@ def main():
         probe = root / 'probe.exe'
         compile_c = ['i686-w64-mingw32-clang.exe', '-std=c17', '-O2', '-Wall', '-Wextra', '-Werror']
         subprocess.run([*compile_c, '-nostdlib', '-shared', '-fno-stack-protector',
-                        '-Wl,--entry,_DllMain@12', 'installer/setup_private.c', 'installer/setup_private.def',
+                        '-Wl,--entry,_DllMain@12', 'installer/native/setup_private.c', 'installer/native/setup_private.def',
                         '-lkernel32', '-lbcrypt', '-lgdi32', '-o', dll], cwd=repo, check=True)
-        subprocess.run([*compile_c, '-municode', '-static', 'tests/setup_probe.c', '-o', probe],
+        subprocess.run([*compile_c, '-municode', '-static', 'tests/installer/setup_probe.c', '-o', probe],
                        cwd=repo, check=True)
 
         def test(label, result, *cmd):

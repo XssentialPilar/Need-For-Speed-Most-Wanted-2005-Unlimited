@@ -10,6 +10,7 @@ import unicodedata
 
 
 INSTALLER = Path(__file__).resolve().parents[1] / 'installer'
+INCLUDES = INSTALLER / 'include'
 # File, Windows language ID and native name, in the order of the language picker.
 LANGUAGES = {
     'en': ('Default', '0409', 'English'),
@@ -86,8 +87,8 @@ def read_table(path, custom=False):
 def check_custom(script):
     names = set()
     for filename, keys in TABLES.items():
-        require(script.count(f'#include "{filename}"') == 1, f'Check inclusion of {filename}')
-        table = read_table(INSTALLER / filename, custom=True)['CustomMessages']
+        require(script.count(f'#include "include\\{filename}"') == 1, f'Check inclusion of {filename}')
+        table = read_table(INCLUDES / filename, custom=True)['CustomMessages']
         expected = {f'{lang}.{key}' for lang in LANGUAGES for key in keys.split()}
         require(table.keys() == expected, f'{filename} missing or unexpected {sorted(table.keys() ^ expected)}')
         require(names.isdisjoint(keys.split()), f'{filename} redefines an existing key')
@@ -106,10 +107,18 @@ def check_custom(script):
                 # The GLOBAL folder should not match the name of GLOBALB.BUN.
                 pattern = r'(?<!\w)' + re.escape(literal) + r'(?!\w)'
                 require(re.search(pattern, value, re.ASCII), f'{name} missing {literal}')
-    sources = [script]
-    for include in re.findall(r'^#include "(\w+\.iss)"', script, re.M):
-        if include not in TABLES:
-            sources.append((INSTALLER / include).read_text('utf-8-sig'))
+    # Resolve literal includes relative to their owner, including nested imports.
+    sources = []
+    pending = [(INSTALLER, script)]
+    seen = set()
+    while pending:
+        directory, source = pending.pop()
+        sources.append(source)
+        for include in re.findall(r'^#include "([^"]+\.iss)"', source, re.M):
+            path = directory / include.replace('\\', '/')
+            if path.name not in TABLES and path not in seen:
+                seen.add(path)
+                pending.append((path.parent, path.read_text('utf-8-sig')))
     calls = re.findall(r"(?:CustomMessage\(\s*'|\{cm:)(\w+)", '\n'.join(sources), re.I)
     require(names.issuperset(calls), f'Undefined custom messages {sorted(set(calls) - names)}')
     print(f'OK: {len(names)} custom messages in {len(LANGUAGES)} languages ({len(names) * len(LANGUAGES)} entries)')

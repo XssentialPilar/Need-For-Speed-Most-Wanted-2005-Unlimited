@@ -24,7 +24,7 @@ The three installer backgrounds were prepared in Photoshop 2027 with Camera Raw 
 | --- | --- |
 | `nfsmw000.tga` from the local Pictures folder | `2bf9e11c62fdd205a91ac3b7756758132c1ed4bce5a751a3342576dff05c381f` |
 | `nfsmw001.tga` from the local Pictures folder | `d1e208e4433e436a8b2bbf321832aa2b5585f49e617142c6570acb55bc7d6d93` |
-| [Race contact sheet](../../renderer-lab/xbox360-split-screen.jpg) | `8c3a4971005de42b1573882b671bbcae53847d5cb73faa966c04c51473520547` |
+| [Race contact sheet](../../docs/images/xbox360-split-screen.jpg) | `8c3a4971005de42b1573882b671bbcae53847d5cb73faa966c04c51473520547` |
 
 [compose.jsx](compose.jsx) records the original staging operations. For reconstruction only, work with temporary copies of the three inputs. Set `SOURCE` to that staging folder, `OUT` to an empty scratch directory and `PAGES` to `['garage','workshop','grid']` in Photoshop. The script writes intermediate documents and PNGs to `OUT` and proofs to `SOURCE`. Photoshop's noise filter can produce small differences between runs. For normal edits, use the saved master.
 
@@ -41,7 +41,7 @@ The [GitHub gallery](../../docs/images/v1.1.1/README.md) uses the sRGB JPEG expo
 
 The staging script reconstructs the initial studies, including the garage version of the masthead. The final cover and the 20 layer comps were assembled directly in Photoshop. Keep the master outside the staging folders.
 
-Work with copies of the three inputs above, [the garage contact sheet](../../renderer-lab/xbox360-garages.jpg) and these seven 1920 × 1200 PNGs. Use the staged names in the second column. The source filenames share the prefix `speed_2026_12_30_06_59_`.
+Work with copies of the three inputs above, [the garage contact sheet](../../docs/images/xbox360-garages.jpg) and these seven 1920 × 1200 PNGs. Use the staged names in the second column. The source filenames share the prefix `speed_2026_12_30_06_59_`.
 
 | Capture suffix | Staged name | Export name |
 | --- | --- | --- |

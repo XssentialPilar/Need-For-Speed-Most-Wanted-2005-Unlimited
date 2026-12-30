@@ -18,11 +18,11 @@ Get-FileHash ./dist/runtime-dev/NFSMW-Unlimited-Runtime-Setup.exe -Algorithm SHA
 
 The installer includes the x86 runtime, controller helpers, XenonEffects and the replaceable DISCX decoder. FFmpeg is linked into the decoder. The matching source archive, adapter, build scripts and notices are included under `UnlimitedCommunity\Discx`. [Decoder implementation](../third-party/discx-codec/README.md)
 
-Use `./build.ps1` for the core runtime alone. It writes `d3d9.dll` to the repository root by default. Use `-OutputFile` to choose another path in an existing directory.
+See the [source map](../src/README.md) for module entry points. Use `./src/build.ps1` for the core runtime alone. It writes `d3d9.dll` to the repository root by default. Use `-OutputFile` to choose another path in an existing directory.
 
 Use `-MaterialOcclusionPack <path-to-MaterialOcclusion.bin>` to include a verified material mask bank in a runtime, Standard, or Full setup. The builder validates the pack and stages it in `UnlimitedCommunity`. The installer backs up an existing pack.
 
-Use `-SolarOccluderDirectory <prepared-directory>` to include the depth geometry for tunnels and other covered roads. The generator reads the installed track archives and writes the coverage report alongside the assets. [Solar geometry and verification](../renderer-lab/solar-occlusion.md)
+Use `-SolarOccluderDirectory <prepared-directory>` to include the depth geometry for tunnels and other covered roads. The generator reads the installed track archives and writes the coverage report alongside the assets. [Solar geometry and verification](renderer/solar-occlusion.md)
 
 ## Complete local installer with optional assets
 
@@ -56,7 +56,7 @@ $consoleInputs = @{
 ./installer/build.ps1 @consoleInputs -ConsoleUpdateOnly
 ```
 
-The second command builds the historical Console Update format for an existing installation with the Unlimited console texture bank. Standard Edition 1.1.1 already includes the console integration. [Xbox 360 asset inventory and runtime settings](../xbox-360-integration.md)
+The second command builds the historical Console Update format for an existing installation with the Unlimited console texture bank. Standard Edition 1.1.1 already includes the console integration. [Xbox 360 asset inventory and runtime settings](xbox-360-integration.md)
 
 ### Full local build with Xbox 360 NTSC cutscenes
 
@@ -67,7 +67,7 @@ Pass `-NtscMovieBundle` with a directory containing the prepared `MOVIES_HD` fol
     -NtscMovieBundle 'C:/Assets/Prepared NTSC Cutscenes' -OutputDirectory ./dist/full-ntsc-local
 ```
 
-Keep `NFSMW-Unlimited-Setup.exe` and its `-1.bin` payload together, then run Setup. It installs each cutscene into `MOVIES_HD` when the matching filename exists in the installation's original `MOVIES` folder. It skips identical replacements and backs up existing files it replaces. The payload contains the prepared video with the original PC-language audio. Use the upstream terms when distributing the sources or derived packages. [Cutscene preparation and credits](../xbox-360-integration.md#full-hd-cutscenes)
+Keep `NFSMW-Unlimited-Setup.exe` and its `-1.bin` payload together, then run Setup. It installs each cutscene into `MOVIES_HD` when the matching filename exists in the installation's original `MOVIES` folder. It skips identical replacements and backs up existing files it replaces. The payload contains the prepared video with the original PC-language audio. Use the upstream terms when distributing the sources or derived packages. [Cutscene preparation and credits](xbox-360-integration.md#full-hd-cutscenes)
 
 ### Native vehicle remaster in the Full local build
 
@@ -94,7 +94,7 @@ To package the complete Xbox 360 catalog, run `py -3 installer/stage_4k_cinemati
 
 Build the runtime with `-HevcInclude` pointing to the headers of the x86 FFmpeg build you will ship. Put the matching libraries in `MOVIES_HEVC/codec`. The decoder loads them only when it finds a cinematic. It checks the library versions against the headers used to compile the runtime.
 
-Use [the minimal FFmpeg build recipe](../renderer-lab/build_hevc_codec.sh) with FFmpeg 8.1.4, Git Bash and LLVM-MinGW to produce the three decoder DLLs. Stage the FFmpeg headers under their library directories in a separate include folder.
+Use [the minimal FFmpeg build recipe](../src/renderer/movies/build_hevc_codec.sh) with FFmpeg 8.1.4, Git Bash and LLVM-MinGW to produce the three decoder DLLs. Stage the FFmpeg headers under their library directories in a separate include folder.
 
 Name each MP4 after its localized VP6 counterpart. For example, `MOVIES_HEVC/ealogo_spanish_pal.mp4` pairs with `MOVIES_HD/ealogo_spanish_pal.vp6`. The MP4 supplies one HEVC video track at up to 3840 × 2160 and 120 FPS. Keep the VP6 available for the localized audio, the game's movie lifecycle and compatibility fallback. The MP4 and VP6 durations must agree within 150 ms. Put the MP4 index at the start of the file when exporting.
 
@@ -155,18 +155,20 @@ The standard build stores each identical console mip chain once and keeps the fu
 
 ## Verification by area
 
+Run `python -B tests/verify_source_layout.py` after moving sources or documentation. The [test index](../tests/README.md) groups the remaining checks by subsystem.
+
 - Follow the [PC 1.3 compatibility checks](compatibility-tests.md) for optional HUD conflicts, keyboard and controller routing, dial calibration and isolated Setup runs.
 - Run the [display target and adapter tests](compatibility-tests.md#display-targets-and-adapter-modes) for changes to startup presets, output sizes or device resets. These tests do not launch the game.
 - Run the profile store test with a copy of a valid PC 1.3 profile and an output directory that does not yet exist. The test covers native size and checksum validation, interrupted writes, lock conflicts, history, and recovery paths.
 - Install the built package into a separate supported game copy. Check the installer log, start the game, and verify the menu and a race before using a primary installation. Use `/LOG="C:\Temp\Unlimited-Setup.log"` to collect a setup log.
-- For presentation or device changes, test menu, gameplay, reset, resolution changes, and the return to menus. Include a two-, three- and four-player race for changes to the split-screen renderer. [Renderer lab notes](../renderer-lab/README.md)
+- For presentation or device changes, test menu, gameplay, reset, resolution changes, and the return to menus. Include a two-, three- and four-player race for changes to the split-screen renderer. [Renderer lab notes](renderer/README.md)
 
 ```powershell
-i686-w64-mingw32-clang++ -std=c++17 -O2 -static -municode tests/profile_store.cpp -lbcrypt -o "$env:TEMP/profile-store-test.exe"
+i686-w64-mingw32-clang++ -std=c++17 -O2 -static -municode tests/runtime/profile_store.cpp -lbcrypt -o "$env:TEMP/profile-store-test.exe"
 & "$env:TEMP/profile-store-test.exe" 'C:/QA/ValidProfileCopy' 'C:/QA/UnlimitedProfileTest-New'
 ```
 
-The repository carries the source and build recipes. Prepare compatible retail data and asset packages locally. Setup includes the Unlimited MIT notice and the applicable notices for bundled components. Use the upstream terms for external inputs and their derived assets when distributing a build. [Project license](../LICENSE) · [Credits and licensing scope](../CREDITS.md#licensing-scope)
+The repository carries the source and build recipes. Prepare compatible retail data and asset packages locally. Setup includes the Unlimited MIT notice and the applicable notices for bundled components. Use the upstream terms for external inputs and their derived assets when distributing a build. [Project license](../LICENSE) · [Credits and licensing scope](CREDITS.md#licensing-scope)
 
 ## Earlier 1.1.0 packages
 

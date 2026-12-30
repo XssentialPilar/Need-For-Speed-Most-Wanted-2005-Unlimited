@@ -32,4 +32,4 @@ The baseline was the installed local build immediately before the performance ch
 - Checked the full local build on a clean PC 1.3 fixture. It verified 295 HD resources and backups, 87 engine sounds, two soundtrack files, 722 console texture records, four shader profiles and two visual vaults.
 - Checked a local console update on a separate fixture. The installer kept the configured settings, verified executable and installed texture bank while updating the runtime and decoder.
 
-Coverage for physical controllers, all tracks, changing weather and the experimental presentation modes remains limited. See the [Xbox 360 integration notes](../xbox-360-integration.md) for the specific scenes and profiles tested.
+Coverage for physical controllers, all tracks, changing weather and the experimental presentation modes remains limited. See the [Xbox 360 integration notes](xbox-360-integration.md) for the specific scenes and profiles tested.

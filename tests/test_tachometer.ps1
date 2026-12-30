@@ -11,7 +11,7 @@ try {
     if ((Get-FileHash -InputStream $file -Algorithm SHA256).Hash -notin $known) {
         throw 'The native RPM reference test requires a verified PC 1.3 image.'
     }
-    & i686-w64-mingw32-clang++.exe -std=c++17 -Wall -Wextra -Werror -O2 -static -municode '-Wl,--image-base,0x10000000' (Join-Path $PSScriptRoot 'tachometer.cpp') -o $test
+    & i686-w64-mingw32-clang++.exe -std=c++17 -Wall -Wextra -Werror -O2 -static -municode '-Wl,--image-base,0x10000000' (Join-Path $PSScriptRoot 'runtime/tachometer.cpp') -o $test
     if ($LASTEXITCODE) { throw 'Could not compile the RPM test.' }
     # ASLR can occupy 0x400000. Retry in a fresh process only if the image moved.
     for ($attempt = 0; $attempt -lt 32; ++$attempt) {
