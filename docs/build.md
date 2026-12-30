@@ -1,8 +1,13 @@
 # Building Unlimited
 
-Use a Windows machine with Git for Windows, PowerShell, LLVM-MinGW (including `i686-w64-mingw32-clang++` and `i686-w64-mingw32-windres` on PATH), the Vulkan SDK (`VULKAN_SDK` set), the Windows SDK x86 UCRT redistributables, and Inno Setup 6. For optional asset builds, install Python 3.10 or newer with Pillow, and ensure `py -3` and `tar.exe` are available. The build validates and caches its FFmpeg source and GNU Make downloads. The complete build also needs several gigabytes of temporary space.
+For a fresh checkout, start with the [runtime-only installer](#runtime-only-development-build). The [Standard Edition 1.1.1 package](#standard-all-in-one-installer) also requires game data and prepared assets outside this repository. Players can use the [installation guide](player-guide.md#install-or-update) without building from source.
 
-Run the commands from the repository root.
+Run the commands in PowerShell from the repository root on Windows.
+
+- Put the LLVM-MinGW x86 tools `i686-w64-mingw32-clang`, `i686-w64-mingw32-clang++` and `i686-w64-mingw32-windres` on `PATH`. The core runtime build also reads the Vulkan headers under `VULKAN_SDK`.
+- For Setup, install the Windows SDK x86 UCRT redistributables and Inno Setup 6. The Standard wizard was tested with Inno Setup 6.7.3. Use `-Compiler` to specify `ISCC.exe` and `-LegacyUcrt` to specify the directory containing the x86 `ucrtbase.dll` if they are outside the default locations.
+- For a new DISCX build, install Git for Windows with Bash and make sure `curl.exe` and `tar.exe` are available. The builder verifies and caches FFmpeg source and GNU Make. Setup also downloads and verifies the NVIDIA HBAO+ libraries if local copies are unavailable.
+- For asset preparation and the compatibility tests, use Python 3.11 or newer with Pillow. The scripts use both `py -3` and `python`. Reserve several gigabytes for temporary files.
 
 ## Runtime-only development build
 
@@ -13,9 +18,9 @@ Get-FileHash ./dist/runtime-dev/NFSMW-Unlimited-Runtime-Setup.exe -Algorithm SHA
 
 The installer includes the x86 runtime, controller helpers, XenonEffects and the replaceable DISCX decoder. FFmpeg is linked into the decoder. The matching source archive, adapter, build scripts and notices are included under `UnlimitedCommunity\Discx`. [Decoder implementation](../third-party/discx-codec/README.md)
 
-Use `./build.ps1 -OutputFile ./dist/d3d9.dll` for the core runtime alone. Use `-Compiler` and `-LegacyUcrt` with the installer recipe if your Inno Setup or Windows SDK installation is outside the default location.
+Use `./build.ps1` for the core runtime alone. It writes `d3d9.dll` to the repository root by default. Use `-OutputFile` to choose another path in an existing directory.
 
-Use `-MaterialOcclusionPack <path-to-MaterialOcclusion.bin>` to include a verified material mask bank in a runtime, Compact, or Full setup. The builder validates the pack and stages it in `UnlimitedCommunity`. The installer backs up an existing pack.
+Use `-MaterialOcclusionPack <path-to-MaterialOcclusion.bin>` to include a verified material mask bank in a runtime, Standard, or Full setup. The builder validates the pack and stages it in `UnlimitedCommunity`. The installer backs up an existing pack.
 
 Use `-SolarOccluderDirectory <prepared-directory>` to include the depth geometry for tunnels and other covered roads. The generator reads the installed track archives and writes the coverage report alongside the assets. [Solar geometry and verification](../renderer-lab/solar-occlusion.md)
 
@@ -51,11 +56,9 @@ $consoleInputs = @{
 ./installer/build.ps1 @consoleInputs -ConsoleUpdateOnly
 ```
 
-The second command creates `NFSMW-Unlimited-Console-Update.exe` for an existing installation with the Unlimited console texture bank. It carries the runtime, decoder and updated console renderer data. The build reports the specific source record or checksum that prevented staging if an input is incompatible. [Xbox 360 asset inventory and runtime settings](../xbox-360-integration.md)
+The second command builds the historical Console Update format for an existing installation with the Unlimited console texture bank. Standard Edition 1.1.1 already includes the console integration. [Xbox 360 asset inventory and runtime settings](../xbox-360-integration.md)
 
 ### Full local build with Xbox 360 NTSC cutscenes
-
-
 
 Pass `-NtscMovieBundle` with a directory containing the prepared `MOVIES_HD` folder and its `archivos.json` checksum manifest. The build requires a verified replacement for every original VP6 filename in the source game and checks the SHA-256 of every replacement before compiling.
 
@@ -83,7 +86,7 @@ The build checks stock and replacement SHA-256 values. Setup backs up verified s
 
 Use `-VerifiedRuntime` with `-VerifiedRuntimeSha256` to put the same tested `d3d9.dll` in every edition. Pass `-DiscxPayload` to reuse the complete DISCX directory from that installation, including its matching FFmpeg source. `-ScratchDirectory` accepts an existing writable directory on a separate volume. The build removes its temporary staging directory when it finishes.
 
-For the optional HEVC opening, `-HevcBundle` takes a directory with `ealogo_spanish_pal.mp4` and a `codec` folder containing the matching x86 FFmpeg libraries, license, notice, source hash and build recipe. Pair it with a verified HEVC-enabled runtime or pass `-HevcInclude` to build against those libraries. Setup installs the clip for a game directory with the corresponding Spanish VP6 filename.
+For the optional HEVC opening, `-HevcBundle` takes a directory with `ealogo_spanish_pal.mp4` and a `codec` folder containing the matching x86 FFmpeg libraries, license, notice, source hash and build recipe. Pair it with a verified HEVC-enabled runtime or pass `-HevcInclude` to build against those libraries. For Standard Edition supply the matching 119-frame `-StandardOpeningVp6` or place it in the sibling `MOVIES_HD` directory. Setup keeps the stock movie and installs the paired files for the Spanish opening when the destination is compatible. It preserves local replacements and honors an explicitly selected VP6 import.
 
 ### HEVC cinematics
 
@@ -97,24 +100,63 @@ Name each MP4 after its localized VP6 counterpart. For example, `MOVIES_HEVC/eal
 
 The runtime decodes through DXVA2 and draws the frame in the game's D3D9 scene. A missing or unsupported decoder, invalid media or device reset leaves the localized VP6 available. The monitor and the game's presentation cadence determine how many frames can be displayed. `NFSMW-graphics.log` records when the game draws HEVC, falls back or releases the movie.
 
-## Compact all-in-one installer
+## Standard all-in-one installer
 
-Use the same console inputs as the complete build.
+Use `-Standard` for Standard Edition 1.1.1. The older `-Compact` switch remains an alias. Setup reads the three exported PNGs in [installer/artwork](../installer/artwork/README.md). Photoshop and the layered master are only needed to edit the artwork.
+
+### Build from the original asset inputs
+
+Use the `$consoleInputs` table from the [local installer example](#complete-local-installer-with-optional-assets). This builds a development package. To include the release's optional lighting, road and movie data, supply `-MaterialOcclusionPack`, `-RoadSurfacesPack`, `-SolarOccluderDirectory`, `-HevcInclude`, `-HevcBundle` and `-StandardOpeningVp6` as appropriate.
 
 ```powershell
-./installer/build.ps1 @consoleInputs -Compact -OutputDirectory ./dist/compact
+./installer/build.ps1 @consoleInputs -Standard -OutputDirectory ./dist/standard
 ```
 
-The compact build creates **NFSMW-Unlimited-Compact-Setup.exe**. It works on a supported PC 1.3 game directory and combines the HD interface, controller and DISCX support, console engine sounds, and the console updater's renderer, shaders, garage assets and visual databases in one installer.
+### Reuse verified 1.1.0 assets
+
+Prepare a [Compact 1.1.0 reference installation](compatibility-tests.md#standard-edition-111) with its original engine backups and Spanish HEVC opening. Supply the matching track delta, the 119-frame Spanish VP6, the HD HUD source and a 1.1.1 DLL built with console and HEVC support. The example uses the [1.1.1 runtime hash](verification-1.1.1.md#contents). For a different verified build, substitute the SHA-256 of that DLL.
+
+```powershell
+$inputs = @{
+    StandardSource = 'C:/QA/Reference110'
+    StandardTrackDelta = 'C:/QA/Install-Part-3.ups'
+    StandardOpeningVp6 = 'C:/QA/Movies_HD/ealogo_spanish_pal.vp6'
+    HudGameDirectory = 'C:/QA/HD'
+    VerifiedRuntime = 'C:/QA/d3d9.dll'
+    VerifiedRuntimeSha256 = 'f6358fad636c43c45a8351918415e3b63460090f8db95a3638ab8c1b3caee2b9'
+    OutputDirectory = './dist/v1.1.1'
+}
+./installer/build.ps1 -Standard @inputs
+```
+
+Keep these inputs separate from `$consoleInputs`. The builder reads the lighting, road, ambient occlusion, DISCX and HEVC files from the reference installation by default. [stage_standard.py](../installer/stage_standard.py) verifies the console assets, all 87 original and replacement engine sound pairs and the track delta. It excludes the reference executable, old runtime, profiles and local settings.
+
+### Verify the candidate before replacing a local build
+
+The compiler writes to a temporary folder inside the output directory. The build script checks package metadata and updates the EXE entry in `SHA256SUMS.txt`, preserving other entries. The [1.1.1 release manifest](checksums/v1.1.1.txt) also covers the separately packaged download guide ZIP. Compiling Setup alone produces only the installer and its checksum entry.
+
+To run installation checks before replacing a previous build, pass `-VerifyPackage` a script block that accepts the candidate installer and staged DLL paths. The callback should throw on failure. With the isolated reference described in the [installation checks](compatibility-tests.md), use this command in place of the final build command above.
+
+```powershell
+./installer/build.ps1 -Standard @inputs -VerifyPackage {
+    param($candidate, $runtime)
+    python -B tests/verify_standard_111.py --setup $candidate --runtime $runtime --reference C:/QA/Reference110 --retail C:/QA/PC13 --stock-hud C:/QA/Stock --logs C:/QA/Logs --opening-vp6 C:/QA/MOVIES_HD/ealogo_spanish_pal.vp6
+    if ($LASTEXITCODE) { throw 'Setup verification failed' }
+}
+```
+
+The standard build creates **NFSMW-Unlimited-Standard-Setup.exe**. It works on a supported PC 1.3 game directory and combines the HD interface, controller and DISCX support, console engine sounds, and the console updater's renderer, shaders, garage assets and visual databases in one installer.
 
 Setup generates the alternate track archive from the included UPS delta and the verified stock PC stream. It retains an existing alternate archive and logs when an incompatible or missing stock stream prevents generation.
 
-The 8K remaster, console soundtrack bank, embedded NTSC cinematic bundle and prepared vehicle remaster are Full Edition payloads. The Compact builder supports the separate HEVC opening through `-HevcBundle`, and the installer can import prepared VP6 films. It retains the texture quality selector. With Xbox 360 effects active, the profiles apply to the available console textures. Higher settings use the largest available mip level up to the existing console cap of 2048 pixels. The original PC soundtrack is used when a compatible console music bank is unavailable. Setup preserves previously installed optional banks.
+The 8K remaster, console soundtrack bank, embedded NTSC cinematic bundle and prepared vehicle remaster are Full Edition payloads. The Standard builder supports the separate HEVC opening through `-HevcBundle`, and the installer can import prepared VP6 films. It retains the texture quality selector. With Xbox 360 effects active, the profiles apply to the available console textures. Higher settings use the largest available mip level up to the existing console cap of 2048 pixels. The original PC soundtrack is used when a compatible console music bank is unavailable. Setup preserves previously installed optional banks.
 
-The compact build stores each identical console mip chain once and keeps the full set of texture IDs. It includes the DISCX FFmpeg source and bundled third-party notices. The optional HEVC bundle carries its own license, source reference, and build recipe.
+The standard build stores each identical console mip chain once and keeps the full set of texture IDs. It includes the DISCX FFmpeg source and bundled third-party notices. The optional HEVC bundle carries its own license, source reference, and build recipe.
 
 ## Verification by area
 
+- Follow the [PC 1.3 compatibility checks](compatibility-tests.md) for optional HUD conflicts, keyboard and controller routing, dial calibration and isolated Setup runs.
+- Run the [display target and adapter tests](compatibility-tests.md#display-targets-and-adapter-modes) for changes to startup presets, output sizes or device resets. These tests do not launch the game.
 - Run the profile store test with a copy of a valid PC 1.3 profile and an output directory that does not yet exist. The test covers native size and checksum validation, interrupted writes, lock conflicts, history, and recovery paths.
 - Install the built package into a separate supported game copy. Check the installer log, start the game, and verify the menu and a race before using a primary installation. Use `/LOG="C:\Temp\Unlimited-Setup.log"` to collect a setup log.
 - For presentation or device changes, test menu, gameplay, reset, resolution changes, and the return to menus. Include a two-, three- and four-player race for changes to the split-screen renderer. [Renderer lab notes](../renderer-lab/README.md)
@@ -126,8 +168,8 @@ i686-w64-mingw32-clang++ -std=c++17 -O2 -static -municode tests/profile_store.cp
 
 The repository carries the source and build recipes. Prepare compatible retail data and asset packages locally. Setup includes the Unlimited MIT notice and the applicable notices for bundled components. Use the upstream terms for external inputs and their derived assets when distributing a build. [Project license](../LICENSE) · [Credits and licensing scope](../CREDITS.md#licensing-scope)
 
-## Stable release inputs
+## Earlier 1.1.0 packages
 
 [Full 1.1.0](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) ships as an EXE and its matching BIN. The [Full checksums](checksums/v1.1.0-full.txt) identify that pair. The Full build combines the texture bank, vehicle bundle, localized NTSC movies and HEVC bundle. Keep both output files together when testing Setup.
 
-The GitHub 1.1.0 installers use installer/build.ps1 with -Compact or -ConsoleUpdateOnly. Supply -MaterialOcclusionPack, -RoadSurfacesPack and -SolarOccluderDirectory from prepared resources and -DiscxPayload for the audio component. Compact also uses -HevcBundle for the localized intro. To reuse a validated runtime, pass -VerifiedRuntime and -VerifiedRuntimeSha256 together. See the installer staging scripts for input validation. Game data, external asset packs and local build outputs are separate from the public source tree.
+The [historical GitHub installers](checksums/v1.1.0.txt) used `-Compact` or `-ConsoleUpdateOnly` with the 1.1.0 source. Neither package is a prerequisite for installing Standard. The reference-based build and the package comparison above use Compact 1.1.0 as a source of verified files.

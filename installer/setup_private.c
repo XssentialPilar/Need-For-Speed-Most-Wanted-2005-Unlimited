@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <tlhelp32.h>
+#include "../nfs_game_layout.h"
+#include "studio_meter.h"
 
 static const UCHAR supported_hash[32] = {
     0x80, 0x77, 0x4c, 0x2e, 0x5d, 0x61, 0x9b, 0x4f, 0x12, 0x0b, 0x48, 0xd4, 0x46, 0x28, 0x96, 0xfd,
@@ -20,16 +22,13 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     return TRUE;
 }
 
-static DWORD game_image(HANDLE file) {
-    LARGE_INTEGER size;
-    if (!GetFileSizeEx(file, &size) || size.QuadPart != 6029312) return FALSE;
+static BOOL hash_bytes(HANDLE file, DWORD remaining, UCHAR digest[32]) {
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_HASH_HANDLE hash = NULL;
     HANDLE heap = GetProcessHeap();
     UCHAR *buffer = NULL;
     DWORD storage_size = 0, written = 0;
-    UCHAR digest[32];
-    DWORD matches = 0;
+    BOOL ok = FALSE;
     const DWORD block_size = 65536;
     if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
         BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, (PUCHAR)&storage_size,
@@ -37,28 +36,111 @@ static DWORD game_image(HANDLE file) {
         written != sizeof(storage_size) || storage_size > 65536) goto cleanup;
     buffer = HeapAlloc(heap, 0, storage_size + block_size);
     if (!buffer || BCryptCreateHash(algorithm, &hash, buffer, storage_size, NULL, 0, 0) < 0) goto cleanup;
-    LONGLONG remaining = size.QuadPart;
     while (remaining > 0) {
         DWORD count;
-        if (!ReadFile(file, buffer + storage_size, block_size, &count, NULL) || !count ||
+        if (!ReadFile(file, buffer + storage_size, remaining < block_size ? remaining : block_size, &count, NULL) || !count ||
             count > remaining || BCryptHashData(hash, buffer + storage_size, count, 0) < 0) goto cleanup;
         remaining -= count;
     }
-    if (BCryptFinishHash(hash, digest, sizeof(digest), 0) < 0) goto cleanup;
+    ok = BCryptFinishHash(hash, digest, 32, 0) >= 0;
+cleanup:
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (buffer) HeapFree(heap, 0, buffer);
+    return ok;
+}
+
+// Only a byte-for-byte known image may be changed by EnableLargeAddressCopy.
+static DWORD game_image(HANDLE file) {
+    LARGE_INTEGER size;
+    UCHAR digest[32];
+    if (!GetFileSizeEx(file, &size) || size.QuadPart != 6029312 ||
+        !hash_bytes(file, 6029312, digest)) return 0;
     UCHAR original_difference = 0, large_difference = 0;
     for (unsigned i = 0; i < sizeof(supported_hash); ++i) {
         original_difference |= digest[i] ^ supported_hash[i];
         large_difference |= digest[i] ^ large_address_hash[i];
     }
-    matches = !original_difference ? 1 : !large_difference ? 2 : 0;
-cleanup:
-    if (hash) BCryptDestroyHash(hash);
-    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
-    if (buffer) HeapFree(heap, 0, buffer);
-    return matches;
+    return !original_difference ? 1 : !large_difference ? 2 : 0;
 }
 
-static BOOL game_running(const wchar_t *path, wchar_t *other, DWORD capacity) {
+static BOOL read_exact(HANDLE file, void *data, DWORD size);
+
+static BOOL seek_file(HANDLE file, DWORD offset) {
+    LARGE_INTEGER position;
+    position.QuadPart = offset;
+    return SetFilePointerEx(file, position, NULL, FILE_BEGIN);
+}
+
+// Installation checks the executable code and layout used by the hooks.
+// Different resources, metadata or overlays do not require new whole-file hashes.
+static BOOL compatible_game(HANDLE file) {
+    static const UCHAR code_hash[32] = {
+        0xf2,0x58,0xb7,0xf6,0x07,0xd1,0x01,0x09,0xc5,0x77,0xe6,0x34,0x97,0x04,0x14,0x76,
+        0x93,0x57,0x93,0xb8,0x21,0x1e,0x5a,0xcf,0xd3,0xcb,0x88,0xac,0x66,0xb2,0x44,0x70
+    };
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS32 nt;
+    IMAGE_SECTION_HEADER sections[3];
+    LARGE_INTEGER length;
+    if (!GetFileSizeEx(file, &length) || !read_exact(file, &dos, sizeof(dos)) ||
+        dos.e_magic != IMAGE_DOS_SIGNATURE || !MwGameNtOffset(dos.e_lfanew) ||
+        !seek_file(file, (DWORD)dos.e_lfanew) || !read_exact(file, &nt, sizeof(nt)) || !MwGameHeader(&nt) ||
+        !read_exact(file, sections, sizeof(sections)) || !MwGameSections(sections)) return FALSE;
+
+    const DWORD header_end = (DWORD)dos.e_lfanew + sizeof(nt) +
+                             nt.FileHeader.NumberOfSections * sizeof(IMAGE_SECTION_HEADER);
+    if (nt.OptionalHeader.SizeOfHeaders < header_end) return FALSE;
+    DWORD previous_end = nt.OptionalHeader.SizeOfHeaders;
+    const DWORD file_mask = nt.OptionalHeader.FileAlignment - 1;
+    for (DWORD i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+        IMAGE_SECTION_HEADER extra;
+        if (i >= 3 && !read_exact(file, &extra, sizeof(extra))) return FALSE;
+        const IMAGE_SECTION_HEADER *s = i < 3 ? &sections[i] : &extra;
+        const DWORD extent = s->Misc.VirtualSize ? s->Misc.VirtualSize : s->SizeOfRawData;
+        if ((s->VirtualAddress & 0xfff) || s->VirtualAddress < previous_end ||
+            s->VirtualAddress > nt.OptionalHeader.SizeOfImage ||
+            extent > nt.OptionalHeader.SizeOfImage - s->VirtualAddress) return FALSE;
+        previous_end = s->VirtualAddress + extent;
+        if (!s->SizeOfRawData) continue;
+        const LONGLONG end = (LONGLONG)s->PointerToRawData + s->SizeOfRawData;
+        if ((s->PointerToRawData & file_mask) || s->PointerToRawData < nt.OptionalHeader.SizeOfHeaders ||
+            end > length.QuadPart) return FALSE;
+        // Repacked resources can change file offsets. No file range may
+        // overlap one of the three mapped sections used by the runtime.
+        for (DWORD j = 0; j < i && j < 3; ++j) {
+            const LONGLONG prior_end = (LONGLONG)sections[j].PointerToRawData + sections[j].SizeOfRawData;
+            if (s->PointerToRawData < prior_end && sections[j].PointerToRawData < end) return FALSE;
+        }
+    }
+    for (unsigned i = 0; i < sizeof(mwGameInstruments) / sizeof(mwGameInstruments[0]); ++i) {
+        DWORD method;
+        if (sections[1].PointerToRawData > MAXDWORD - mwGameInstruments[i].offset ||
+            !seek_file(file, sections[1].PointerToRawData + mwGameInstruments[i].offset) ||
+            !read_exact(file, &method, sizeof(method)) || method != mwGameInstruments[i].method) return FALSE;
+    }
+    // Exclude file alignment padding after the verified virtual code extent.
+    UCHAR digest[32];
+    if (!seek_file(file, sections[0].PointerToRawData) ||
+        !hash_bytes(file, MwGameCodeBytes, digest)) return FALSE;
+    for (unsigned i = 0; i < sizeof(code_hash); ++i)
+        if (digest[i] != code_hash[i]) return FALSE;
+    return TRUE;
+}
+
+static BOOL same_game_file(HANDLE file, const wchar_t *other) {
+    HANDLE image = CreateFileW(other, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (image == INVALID_HANDLE_VALUE) return FALSE;
+    BY_HANDLE_FILE_INFORMATION a, b;
+    const BOOL same = GetFileInformationByHandle(file, &a) && GetFileInformationByHandle(image, &b) &&
+                      (a.nFileIndexHigh || a.nFileIndexLow) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+                      a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+    CloseHandle(image);
+    return same;
+}
+
+static BOOL game_running(HANDLE file, const wchar_t *path, wchar_t *other, DWORD capacity) {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return FALSE;
     PROCESSENTRY32W entry;
@@ -70,7 +152,8 @@ static BOOL game_running(const wchar_t *path, wchar_t *other, DWORD capacity) {
         if (!process) continue;
         DWORD length = capacity;
         running = QueryFullProcessImageNameW(process, 0, other, &length) &&
-                  CompareStringOrdinal(path, -1, other, -1, TRUE) == CSTR_EQUAL;
+                  (CompareStringOrdinal(path, -1, other, -1, TRUE) == CSTR_EQUAL ||
+                   same_game_file(file, other)); // Short paths and directory aliases.
         CloseHandle(process);
         if (running) break;
     }
@@ -85,36 +168,65 @@ static BOOL append(wchar_t *path, DWORD capacity, DWORD root_length, const wchar
     return !*suffix;
 }
 
+// Consumed by GameError in the multilingual installer.
+enum {
+    game_ready = 0, game_incompatible = 1, game_busy = 2,
+    game_missing = 3, game_missing_data = 4, game_unreadable = 5
+};
+
+static BOOL missing_path(DWORD error) {
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ||
+           error == ERROR_INVALID_NAME || error == ERROR_DIRECTORY;
+}
+
+static DWORD game_data_status(wchar_t *path, DWORD capacity, DWORD length) {
+    if (!append(path, capacity, length, L"\\TRACKS")) return game_unreadable;
+    const DWORD tracks = GetFileAttributesW(path);
+    if (tracks == INVALID_FILE_ATTRIBUTES)
+        return missing_path(GetLastError()) ? game_missing_data : game_unreadable;
+    if (!(tracks & FILE_ATTRIBUTE_DIRECTORY)) return game_missing_data;
+
+    const wchar_t *names[] = { L"\\GLOBAL\\GLOBALB.BUN", L"\\GLOBAL\\GlobalB.lzc" };
+    DWORD result = game_missing_data;
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (!append(path, capacity, length, names[i])) return game_unreadable;
+        const DWORD data = GetFileAttributesW(path);
+        if (data == INVALID_FILE_ATTRIBUTES) {
+            if (!missing_path(GetLastError())) result = game_unreadable;
+        } else if (!(data & FILE_ATTRIBUTE_DIRECTORY)) {
+            return game_ready;
+        }
+    }
+    return result;
+}
+
 DWORD WINAPI VerifyGameDirectory(const wchar_t *directory) {
     enum { capacity = 32768 };
-    if (!directory || !*directory) return 1;
+    if (!directory || !*directory) return game_missing;
     HANDLE heap = GetProcessHeap();
     wchar_t *path = HeapAlloc(heap, 0, capacity * 2 * sizeof(wchar_t));
-    if (!path) return 1;
+    if (!path) return game_unreadable;
     DWORD length = GetFullPathNameW(directory, capacity, path, NULL);
-    DWORD result = 1;
-    if (!length || length >= capacity || !append(path, capacity, length, L"\\speed.exe")) goto done;
-    if (game_running(path, path + capacity, capacity)) {
-        result = 2;
-        goto done;
-    }
+    DWORD result = game_unreadable;
+    if (!length || length >= capacity) goto done;
+    if (path[length - 1] == L'\\') --length;
+    if (!append(path, capacity, length, L"\\speed.exe")) goto done;
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (file == INVALID_HANDLE_VALUE) {
-        if (GetLastError() == ERROR_SHARING_VIOLATION) result = 2;
+        const DWORD error = GetLastError();
+        if (missing_path(error)) result = game_missing;
+        else if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) result = game_busy;
         goto done;
     }
-    const DWORD compatible = game_image(file);
-    CloseHandle(file);
-    if (!compatible || !append(path, capacity, length, L"\\TRACKS")) goto done;
-    const DWORD tracks = GetFileAttributesW(path);
-    if (tracks == INVALID_FILE_ATTRIBUTES || !(tracks & FILE_ATTRIBUTE_DIRECTORY)) goto done;
-    DWORD global = append(path, capacity, length, L"\\GLOBAL\\GLOBALB.BUN") ?
-                   GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
-    if (global == INVALID_FILE_ATTRIBUTES) {
-        global = append(path, capacity, length, L"\\GLOBAL\\GlobalB.lzc") ?
-                 GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
+    if (game_running(file, path, path + capacity, capacity)) {
+        CloseHandle(file);
+        result = game_busy;
+        goto done;
     }
-    if (global != INVALID_FILE_ATTRIBUTES && !(global & FILE_ATTRIBUTE_DIRECTORY)) result = 0;
+    // Check for incomplete game folders before hashing a multi-megabyte image.
+    result = game_data_status(path, capacity, length);
+    if (result == game_ready && !compatible_game(file)) result = game_incompatible;
+    CloseHandle(file);
 done:
     HeapFree(heap, 0, path);
     return result;
@@ -148,8 +260,25 @@ static BOOL read_ups_number(const BYTE *patch, DWORD end, DWORD *cursor, DWORD *
     return FALSE;
 }
 
-static BOOL apply_track_delta(BYTE *track, DWORD track_size, const BYTE *patch, DWORD end, DWORD cursor) {
+enum { track_patch_size = 5078, track_size = 532663556, track_block = 1024 * 1024,
+       track_notify = 8 * track_block };
+
+// Called synchronously on the setup thread. Each count is in bytes, with
+// the final readback notification reserved for a successful checksum.
+typedef void (WINAPI *TrackProgress)(DWORD written, DWORD verified, DWORD size);
+
+typedef struct {
+    BYTE patch[track_patch_size];
+    struct { DWORD offset; BYTE value; } edits[track_patch_size];
+    DWORD count;
+    TrackProgress progress;
+    BYTE block[track_block];
+} TrackWork;
+
+static BOOL decode_track_delta(TrackWork *work, DWORD end, DWORD cursor) {
+    const BYTE *patch = work->patch;
     DWORD offset = 0;
+    work->count = 0;
     while (cursor < end) {
         DWORD distance;
         if (offset >= track_size || !read_ups_number(patch, end, &cursor, &distance) ||
@@ -157,7 +286,8 @@ static BOOL apply_track_delta(BYTE *track, DWORD track_size, const BYTE *patch, 
         offset += distance;
         while (cursor < end && patch[cursor]) {
             if (offset >= track_size) return FALSE;
-            track[offset++] ^= patch[cursor++];
+            work->edits[work->count].offset = offset++;
+            work->edits[work->count++].value = patch[cursor++];
         }
         if (cursor == end) return FALSE;
         ++cursor;
@@ -166,10 +296,46 @@ static BOOL apply_track_delta(BYTE *track, DWORD track_size, const BYTE *patch, 
     return TRUE;
 }
 
-enum { track_patch_size = 5078 };
+// Use bounded buffers in the 32-bit setup process. CopyFileW inherited the
+// stock file's read-only flag, and mapping the entire copy needed 508 MiB
+// of contiguous address space. Always verify the bytes read back from disk.
+static BOOL write_track(HANDLE input, HANDLE output, TrackWork *work, ComputeCrc32 crc,
+                        DWORD stock_crc, DWORD console_crc) {
+    DWORD checksum = 0, edit = 0;
+    if (work->progress) work->progress(0, 0, track_size);
+    for (DWORD offset = 0; offset < track_size; ) {
+        const DWORD size = min(track_block, track_size - offset);
+        if (!read_exact(input, work->block, size)) return FALSE;
+        checksum = crc(checksum, work->block, size);
+        while (edit < work->count && work->edits[edit].offset < offset + size) {
+            work->block[work->edits[edit].offset - offset] ^= work->edits[edit].value;
+            ++edit;
+        }
+        DWORD written;
+        if (!WriteFile(output, work->block, size, &written, NULL) || written != size) return FALSE;
+        offset += size;
+        if (work->progress && (offset == track_size || offset % track_notify == 0))
+            work->progress(offset, 0, track_size);
+    }
+    if (edit != work->count || checksum != stock_crc || !FlushFileBuffers(output) || !seek_file(output, 0))
+        return FALSE;
+    checksum = 0;
+    for (DWORD remaining = track_size; remaining; ) {
+        const DWORD size = min(track_block, remaining);
+        if (!read_exact(output, work->block, size)) return FALSE;
+        checksum = crc(checksum, work->block, size);
+        remaining -= size;
+        if (work->progress && remaining && (track_size - remaining) % track_notify == 0)
+            work->progress(track_size, track_size - remaining, track_size);
+    }
+    if (checksum != console_crc) return FALSE;
+    if (work->progress) work->progress(track_size, track_size, track_size);
+    return TRUE;
+}
 
-static BOOL stage_console_track(const wchar_t *source, const wchar_t *delta, const wchar_t *output, BYTE *patch) {
-    enum { track_size = 532663556, table_end = track_patch_size - 12 };
+static BOOL stage_console_track(const wchar_t *source, const wchar_t *delta, const wchar_t *output, TrackWork *work) {
+    enum { table_end = track_patch_size - 12 };
+    BYTE *patch = work->patch;
     const DWORD stock_crc = 0xbd947661u, console_crc = 0xae90f386u;
     ComputeCrc32 crc = (ComputeCrc32)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlComputeCrc32");
     if (!crc) return FALSE;
@@ -186,36 +352,37 @@ static BOOL stage_console_track(const wchar_t *source, const wchar_t *delta, con
     DWORD cursor = 4, before, after;
     if (!read_ups_number(patch, table_end, &cursor, &before) || before != track_size ||
         !read_ups_number(patch, table_end, &cursor, &after) || after != track_size ||
-        !CopyFileW(source, output, TRUE)) return FALSE;
+        !decode_track_delta(work, table_end, cursor)) return FALSE;
 
-    file = CreateFileW(output, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    HANDLE mapping = NULL;
-    BYTE *track = NULL;
+    file = CreateFileW(source, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
     ok = FALSE;
-    if (file != INVALID_HANDLE_VALUE && GetFileSizeEx(file, &size) && size.QuadPart == track_size) {
-        mapping = CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, 0, NULL);
-        if (mapping) track = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, track_size);
-        ok = track && crc(0, track, track_size) == stock_crc &&
-             apply_track_delta(track, track_size, patch, table_end, cursor) &&
-             crc(0, track, track_size) == console_crc && FlushViewOfFile(track, track_size);
+    if (GetFileSizeEx(file, &size) && size.QuadPart == track_size) {
+        HANDLE target = CreateFileW(output, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                                    FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        if (target != INVALID_HANDLE_VALUE) {
+            ok = write_track(file, target, work, crc, stock_crc, console_crc);
+            CloseHandle(target);
+            if (!ok) DeleteFileW(output);
+        }
     }
-    if (track) UnmapViewOfFile(track);
-    if (mapping) CloseHandle(mapping);
-    if (file != INVALID_HANDLE_VALUE) {
-        ok = ok && FlushFileBuffers(file);
-        CloseHandle(file);
-    }
-    if (!ok) DeleteFileW(output);
+    CloseHandle(file);
+    return ok;
+}
+
+BOOL WINAPI StageConsoleTrackProgress(const wchar_t *source, const wchar_t *delta, const wchar_t *output,
+                                      TrackProgress progress) {
+    HANDLE heap = GetProcessHeap();
+    TrackWork *work = HeapAlloc(heap, 0, sizeof(TrackWork));
+    if (!work) return FALSE;
+    work->progress = progress;
+    const BOOL ok = stage_console_track(source, delta, output, work);
+    HeapFree(heap, 0, work);
     return ok;
 }
 
 BOOL WINAPI StageConsoleTrack(const wchar_t *source, const wchar_t *delta, const wchar_t *output) {
-    HANDLE heap = GetProcessHeap();
-    BYTE *patch = HeapAlloc(heap, 0, track_patch_size);
-    if (!patch) return FALSE;
-    const BOOL ok = stage_console_track(source, delta, output, patch);
-    HeapFree(heap, 0, patch);
-    return ok;
+    return StageConsoleTrackProgress(source, delta, output, NULL);
 }
 
 BOOL WINAPI EnableLargeAddressCopy(const wchar_t *path) {

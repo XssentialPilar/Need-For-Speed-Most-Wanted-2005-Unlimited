@@ -398,7 +398,6 @@ static void CycleControlDevice(int player, int direction) {
         g_dev[player] = device;
         break;
     }
-    g_kbSteer[player][0] = g_kbSteer[player][1] = 0;
     g_lastPadState[player] = -1;
     cfg.p2pad = g_dev[1];
     SyncInputState();

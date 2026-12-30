@@ -1,9 +1,13 @@
-﻿Most Wanted Unlimited 1.1.0
+﻿Most Wanted Unlimited 1.1.1
 
 English
+
+Version 1.1.1 improves keyboard steering in split screen and matches the tachometer markings to each car. Setup keeps the existing HUD if a local modification prevents the HD set from being installed. An idling engine continues to show its actual RPM when the car stops.
 
 Very Hard in Quick Race is experimental. Rival selection, upgrades and AI behavior can vary by car and event. This difficulty is still being tuned and its balance may change.
 
 Español
+
+La versión 1.1.1 mejora la dirección con teclado en pantalla dividida y adapta la escala del tacómetro a cada coche. El instalador conserva la interfaz existente si una modificación local impide instalar el conjunto HD. Si el motor sigue al ralentí, la aguja muestra sus revoluciones reales aunque el coche esté parado.
 
 «Muy difícil» en Carrera rápida es experimental. La selección de rivales, su preparación y el comportamiento de su IA pueden variar según el coche y el evento. El modo está en ajuste y su equilibrio puede cambiar.

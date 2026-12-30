@@ -1,5 +1,7 @@
 EXPORTS
+    RenderStudioMeter=RenderStudioMeter@16
     VerifyGameDirectory=VerifyGameDirectory@4
     VerifyReplacementMovie=VerifyReplacementMovie@8
     EnableLargeAddressCopy=EnableLargeAddressCopy@4
     StageConsoleTrack=StageConsoleTrack@12
+    StageConsoleTrackProgress=StageConsoleTrackProgress@16

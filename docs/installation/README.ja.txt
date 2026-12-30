@@ -1,29 +1,47 @@
-﻿Most Wanted Unlimited v1.1.0
-
+﻿Need for Speed Most Wanted (2005)  ·  Unlimited 1.1.1
 ダウンロードとインストール
 
-1. 用途に合うパッケージを選択します。いずれもオリジナルの Windows PC 版 Most Wanted (2005) バージョン 1.3 が必要です。
-• コンパクト版（777 MB）。Unlimited を新規インストールまたは更新するには、GitHub から NFSMW-Unlimited-Compact-Setup.exe をダウンロードします。
-• フル版（14.22 GB）。Google ドライブから NFSMW-Unlimited-Setup.exe と NFSMW-Unlimited-Setup-1.bin をダウンロードし、同じフォルダーに保存します。8K テクスチャ、Xbox 360 版の楽曲、各言語向けの NTSC カットシーン 69 ファイル、リマスターした車両データ 209 ファイルが追加されます。
-   4K映像32本 · 音声はインストール済みの動画によって異なります (ES / EN) · HEVC 3840 × 2160 · 30 FPS
-• コンソール版アップデート（591 MB）。Xbox 360 テクスチャパックを導入済みの Unlimited を更新するには、GitHub から NFSMW-Unlimited-Console-Update.exe をダウンロードします。
-2. 各ファイルの SHA-256 を確認します。コンパクト版とアップデートは SHA256-GITHUB.url、フル版の 2 ファイルは SHA256-FULL.url を開いて確認します。下記の PowerShell コマンドでは、ファイル名を確認するファイルに置き換えてください。
-3. ゲームを終了し、セーブデータをバックアップします。選んだ EXE を実行し、speed.exe があるゲームフォルダーを指定します。フル版の EXE は対応する BIN と同じフォルダーから実行します。
-4. 通常のショートカットからゲームを起動します。Xbox 360 の描画を使うには DirectX 9 を選択し、ビデオ設定で Xbox 360 エフェクトを有効にしてゲームを再起動します。
+Windows 版のオリジナルゲーム（バージョン 1.3）が必要です。
+Full Edition の追加コンテンツを利用する場合は、先に最後の項目をお読みください。
 
-PowerShell
-# Full
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Setup.exe', '.\NFSMW-Unlimited-Setup-1.bin' -Algorithm SHA256
-# Compact
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Compact-Setup.exe' -Algorithm SHA256
-# Console Update
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Console-Update.exe' -Algorithm SHA256
+Standard Edition 1.1.1  ·  GitHub  ·  1.09 GB
+─────────────────────────────────────────────
+
+1. DOWNLOAD.url を開き、Unlimited の新規インストールまたは更新に使う Standard Edition のインストーラーをダウンロードします。
+   NFSMW-Unlimited-Standard-Setup.exe
+
+2. ダウンロード先のフォルダーで PowerShell を開きます。
+   下のコマンドの結果を SHA256SUMS.txt（SHA256-GITHUB.url）の EXE ファイルの値と照合します。
+   一致しない場合は、インストールする前にファイルを再度ダウンロードしてください。
+
+   PowerShell  ·  SHA-256
+   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Standard-Setup.exe').Hash
+
+3. ゲームを終了し、セーブデータをバックアップします。
+   Standard Edition の EXE を実行し、speed.exe があるゲームフォルダーを選択します。
+   現在のムービーを残すには、ムービーの欄を空にします。
+
+4. 通常のショートカットからゲームを起動します。
+   Xbox 360 の描画を使うには DirectX 9 を選択し、ビデオ設定で Xbox 360 エフェクトを有効にしてゲームを再起動します。
 
 DOWNLOAD.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0
+https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe
 
 SHA256-GITHUB.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/SHA256SUMS.txt
+https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt
+
+Full Edition 1.1.0  ·  追加コンテンツ（任意）  ·  Google Drive  ·  14.22 GB
+────────────────────────────────────────────────────────────────
+
+この旧版には 8K テクスチャ、リマスターされた車両、Xbox 360 版のサウンドトラック、32 シーンの 4K 映像が含まれています。
+Full Edition を導入済みの場合は、Standard Edition のみをインストールしてください。
+
+FULL.url から両方のファイルをダウンロードし、名前を変えずに同じフォルダーに保存します。
+下のコマンドの結果を SHA256-FULL.url の値と照合します。
+両方が一致したら、先に Full Edition の EXE を実行し、続いて同じゲームフォルダーに Standard 1.1.1 をインストールします。
+
+(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup.exe').Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup-1.bin').Hash
 
 FULL.url
 https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link

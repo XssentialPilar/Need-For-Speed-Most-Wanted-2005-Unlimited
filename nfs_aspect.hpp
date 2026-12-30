@@ -40,6 +40,7 @@ float uiHorizontalOrigin = 1.0f;
 float uiVerticalOrigin = 1.0f;
 thread_local float viewAspect = 0.0f;
 D3DDISPLAYMODE nativeMode{};
+UINT nativeModeAdapter = ~0u;
 bool startInNativeMode = true;
 
 void UpdateAspect(unsigned width, unsigned height) {
@@ -60,6 +61,7 @@ bool ReadNativeMode(IDirect3D9* factory, UINT adapter, unsigned width, unsigned 
         width = desktop.Width;
         height = desktop.Height;
     }
+    if (!width || !height) return false;
     const UINT modes = factory->GetAdapterModeCount(adapter, D3DFMT_X8R8G8B8);
     for (UINT i = 0; i < modes; ++i) {
         D3DDISPLAYMODE choice{};
@@ -74,6 +76,34 @@ bool ReadNativeMode(IDirect3D9* factory, UINT adapter, unsigned width, unsigned 
     return selected.Width != 0;
 }
 
+// Slot 5 exists in two code paths and in the mode table. Restore its PC size
+// before querying another adapter if that adapter has no usable native mode.
+bool SetAspectModeSize(const D3DDISPLAYMODE& next) {
+    static UINT installedWidth = 1600, installedHeight = 1200;
+    const UINT width = next.Width ? next.Width : 1600;
+    const UINT height = next.Height ? next.Height : 1200;
+    struct Change { std::uintptr_t offset; UINT value, original; };
+    const Change changes[] = {
+        {0x4f9428, width, installedWidth}, {0x4f9440, height, installedHeight},
+        {0x2c2862, width, installedWidth}, {0x2c2868, height, installedHeight},
+        {0x2c2942, width, installedWidth}, {0x2c2948, height, installedHeight},
+    };
+    for (const auto& change : changes)
+        if (!MatchGameBytes(change.offset, &change.original, sizeof(UINT))) return false;
+    for (std::size_t i = 0; i < std::size(changes); ++i) {
+        const auto& change = changes[i];
+        if (change.value == change.original || WriteGameBytes(change.offset, &change.value, sizeof(UINT))) continue;
+        while (i) {
+            const auto& undo = changes[--i];
+            if (undo.value != undo.original) WriteGameBytes(undo.offset, &undo.original, sizeof(UINT));
+        }
+        return false;
+    }
+    installedWidth = width;
+    installedHeight = height;
+    return true;
+}
+
 void __cdecl SetUpAspectVideoModes() {
     const auto queryCaps = GameFunction<void (__cdecl*)()>(0x2c1510);
     auto* factory = GameValue<IDirect3D9*>(0x582bd8);
@@ -83,37 +113,22 @@ void __cdecl SetUpAspectVideoModes() {
     };
     startInNativeMode = read(L"StartAtNative", 1) != 0;
     const unsigned width = read(L"Width", 0), height = read(L"Height", 0);
-    const D3DDISPLAYMODE previous = nativeMode;
     D3DDISPLAYMODE next{};
     const bool found = ReadNativeMode(factory, adapter, width, height, next) ||
-                       ((width || height) && ReadNativeMode(factory, adapter, 0, 0, next));
-    if (found) {
-        struct ModeValue {
-            std::uintptr_t offset;
-            UINT value;
-            UINT original;
-        };
-        const UINT oldWidth = previous.Width ? previous.Width : 1600u;
-        const UINT oldHeight = previous.Height ? previous.Height : 1200u;
-        const ModeValue changes[] = {
-            {0x4f9428, next.Width, oldWidth}, {0x4f9440, next.Height, oldHeight},
-            {0x2c2862, next.Width, oldWidth}, {0x2c2868, next.Height, oldHeight},
-            {0x2c2942, next.Width, oldWidth}, {0x2c2948, next.Height, oldHeight},
-        };
-        std::size_t applied = 0;
-        for (const auto& change : changes) {
-            if (!MatchGameBytes(change.offset, &change.original, sizeof(UINT)) ||
-                !WriteGameBytes(change.offset, &change.value, sizeof(UINT))) break;
-            ++applied;
-        }
-        if (applied != std::size(changes)) {
-            while (applied) {
-                const auto& change = changes[--applied];
-                WriteGameBytes(change.offset, &change.original, sizeof(UINT));
-            }
-        } else {
-            nativeMode = next;
-        }
+                       ((width && height) && ReadNativeMode(factory, adapter, 0, 0, next));
+    const bool replacing = nativeMode.Width != 0;
+    if (replacing) {
+        // Let the stock caps query repopulate these for the new adapter.
+        GameValue<UINT>(0x582a10) = 0;
+        GameValue<UINT>(0x53dc00) = 0;
+    }
+    nativeMode = {};
+    nativeModeAdapter = ~0u;
+    if (found && SetAspectModeSize(next)) {
+        nativeMode = next;
+        nativeModeAdapter = adapter;
+    } else if (replacing) {
+        SetAspectModeSize({});
     }
     queryCaps();
     if (nativeMode.Width) {
@@ -126,6 +141,54 @@ void __cdecl SetUpAspectVideoModes() {
     }
 }
 
+void ApplyAdapterRetryMode(IDirect3D9* factory, UINT adapter, D3DPRESENT_PARAMETERS& parameters) {
+    const bool useNative = startInNativeMode && nativeModeAdapter == adapter && nativeMode.Width && nativeMode.Height;
+    if (useNative) {
+        parameters.BackBufferWidth = nativeMode.Width;
+        parameters.BackBufferHeight = nativeMode.Height;
+    }
+    const UINT desiredRate = useNative ? nativeMode.RefreshRate : parameters.FullScreen_RefreshRateInHz;
+    parameters.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+    // Windowed backbuffers need not be monitor modes, including a zero client size.
+    if (parameters.Windowed || !factory) return;
+    auto format = parameters.BackBufferFormat;
+    if (format == D3DFMT_A8R8G8B8 || format == D3DFMT_UNKNOWN) format = D3DFMT_X8R8G8B8;
+    if (format == D3DFMT_A1R5G5B5) format = D3DFMT_X1R5G5B5;
+    if (useNative && format == D3DFMT_X8R8G8B8) {
+        parameters.FullScreen_RefreshRateInHz = desiredRate;
+        return;
+    }
+    // Keep a player's explicit resolution. If that mode disappeared, prefer
+    // the closest size on this output and let D3D choose its refresh rate.
+    const auto distance = [](UINT a, UINT b) -> std::uint64_t { return a > b ? a - b : b - a; };
+    D3DDISPLAYMODE closest{};
+    std::uint64_t best = UINT64_MAX;
+    const UINT count = factory->GetAdapterModeCount(adapter, format);
+    for (UINT i = 0; i < count; ++i) {
+        D3DDISPLAYMODE mode{};
+        if (FAILED(factory->EnumAdapterModes(adapter, format, i, &mode)) || !mode.Width || !mode.Height) continue;
+        const auto error = distance(mode.Width, parameters.BackBufferWidth) +
+                           distance(mode.Height, parameters.BackBufferHeight);
+        if (error < best) { closest = mode; best = error; }
+        if (!error && (!desiredRate || mode.RefreshRate == desiredRate)) {
+            parameters.FullScreen_RefreshRateInHz = desiredRate;
+            return;
+        }
+    }
+    if (closest.Width) {
+        parameters.BackBufferWidth = closest.Width;
+        parameters.BackBufferHeight = closest.Height;
+    } else if (startInNativeMode) {
+        // Some drivers expose the current desktop without an exclusive list.
+        // Give the borderless recovery path the new output's dimensions.
+        D3DDISPLAYMODE desktop{};
+        if (SUCCEEDED(factory->GetAdapterDisplayMode(adapter, &desktop)) && desktop.Width && desktop.Height) {
+            parameters.BackBufferWidth = desktop.Width;
+            parameters.BackBufferHeight = desktop.Height;
+        }
+    }
+}
+
 void __fastcall GetInitialAspectSize(void* video, void*, UINT* width, UINT* height) {
     constexpr std::uintptr_t selectedMode = 0x50181c;
     if (nativeMode.Width && startInNativeMode) GameValue<int>(selectedMode) = 5;
@@ -135,7 +198,9 @@ void __fastcall GetInitialAspectSize(void* video, void*, UINT* width, UINT* heig
 
 void __cdecl SetAspectPresentParameters(UINT width, UINT height, UINT refresh) {
     GameFunction<void (__cdecl*)(UINT, UINT, UINT)>(0x2bfab0)(width, height, refresh);
-    UpdateAspect(width, height);
+    // A requested reset can fail or be deferred. Keep the current HUD and
+    // camera geometry until RecordDisplayMode has confirmed the new surface.
+    if (!trackedDevice) UpdateAspect(width, height);
 }
 
 void __fastcall DrawAspectResolution(std::uint8_t* option) {

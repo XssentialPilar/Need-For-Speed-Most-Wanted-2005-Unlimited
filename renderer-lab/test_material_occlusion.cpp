@@ -103,7 +103,184 @@ std::vector<DWORD> ReadShader(const char* path) {
     return words;
 }
 
+// The real renderer retries on the next frame. The fixture has no present
+// loop, so allow pending archive reads to finish without an unbounded wait.
+void DrainMasks(IDirect3DDevice9* device, unsigned uploads = 2, unsigned edge = 2048) {
+    namespace ao = unlimited_material_occlusion;
+    const auto start = GetTickCount64();
+    do {
+        const auto before = ao::pendingCount;
+        const auto first = ao::pendingStart;
+        ao::Service(device, uploads, edge);
+        if (ao::pendingCount > before) throw std::runtime_error("Mask queue grew while draining");
+        unsigned uploaded = 0;
+        for (unsigned i = 0; i < before - ao::pendingCount; ++i) {
+            const auto index = ao::pendingMasks[(first + i) % ao::pendingMasks.size()];
+            if (ao::masks[index].texture.Get()) ++uploaded;
+        }
+        if (uploaded > uploads) throw std::runtime_error("Exceeded mask upload budget");
+        if (!ao::pendingCount) return;
+        if (GetTickCount64() - start > 10000) throw std::runtime_error("Mask queue timeout");
+        if (before == ao::pendingCount) Sleep(1);
+    } while (true);
+}
+
+struct ExpectedMask {
+    unsigned width, height, levels, offset, bytes;
+    bool Streamed() const { return bytes > 128 * 1024 && bytes <= 6 * 1024 * 1024; }
+};
+
+ExpectedMask Expected(const unlimited_textures::Entry& entry, unsigned limit) {
+    if (entry.format != D3DFMT_L8) throw std::runtime_error("Expected authored L8 masks");
+    ExpectedMask m{entry.width, entry.height, entry.levels, entry.offset, entry.bytes};
+    while (m.levels > 1 && std::max(m.width, m.height) > limit) {
+        const unsigned pixels = m.width * m.height;
+        m.offset += pixels;
+        m.bytes -= pixels;
+        m.width = std::max(1u, m.width / 2);
+        m.height = std::max(1u, m.height / 2);
+        --m.levels;
+    }
+    return m;
+}
+
+void CheckMask(unsigned index, unsigned edge) {
+    namespace ao = unlimited_material_occlusion;
+    const auto& entry = unlimited_textures::materialOcclusion.entries[index];
+    const auto& mask = ao::masks[index];
+    const auto expected = Expected(entry, edge);
+    auto* texture = mask.texture.Get();
+    if (!texture || mask.queued || mask.retry || ao::MaterialMask(entry.hash) != texture)
+        throw std::runtime_error("Completed mask was missing, retried or requeued");
+    D3DSURFACE_DESC desc{};
+    Require(texture->GetLevelDesc(0, &desc), "Describe streamed mask");
+    if (desc.Width != expected.width || desc.Height != expected.height || desc.Format != D3DFMT_L8 ||
+        texture->GetLevelCount() != expected.levels)
+        throw std::runtime_error("Wrong streamed mask size, format or mip count");
+}
+
+void CheckMaskReset() {
+    namespace ao = unlimited_material_occlusion;
+    ao::ResetDevice();
+    if (ao::pendingCount || ao::pendingStart || ao::readingMask || ao::maskRead.Data() ||
+        unlimited_textures::materialOcclusion.readAhead != INVALID_HANDLE_VALUE ||
+        unlimited_textures::allocated != 0)
+        throw std::runtime_error("Read, allocation or queue survived reset");
+    for (auto& mask : ao::masks)
+        if (mask.queued || mask.retry || mask.lastUse || mask.texture.Get())
+            throw std::runtime_error("Stale mask after reset");
+    for (auto* cached : ao::maskLookup)
+        if (cached) throw std::runtime_error("Stale lookup after reset");
+}
+
+void TestMaskStream(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS& pp, const std::filesystem::path& folder) {
+    static_assert(sizeof(void*) == 4);
+    namespace ao = unlimited_material_occlusion;
+    using unlimited_streaming::ReadResult;
+    auto& pack = unlimited_textures::materialOcclusion;
+    const auto fixture = (std::filesystem::absolute(folder) / "NFSMW-Unlimited.ini").wstring();
+    unlimited_textures::OpenPack(pack, fixture.c_str(), L"MaterialOcclusion.bin");
+    if (pack.count != 462) throw std::runtime_error("Expected the 462-mask PC pack");
+    std::ifstream archive(folder / "MaterialOcclusion.bin", std::ios::binary);
+    if (!archive) throw std::runtime_error("Unreadable mask archive");
+    trackedDevice = device;
+    displayDeviceThread = GetCurrentThreadId();
+    const auto& entries = pack.entries;
+    const auto large = std::find_if(entries.begin(), entries.begin() + pack.count, [](const auto& e) {
+        return e.width > 512 && Expected(e, 512).Streamed();
+    });
+    if (large == entries.begin() + pack.count) throw std::runtime_error("No large mask in fixture");
+    for (const unsigned edge : {512u, 2048u}) {
+        const unsigned budget = edge == 512 ? 1 : 2;
+        if (ao::MaterialMask(0) || ao::pendingCount) throw std::runtime_error("Unknown mask entered queue");
+        ao::MaterialMask(large->hash);
+        ao::Service(device, 0, edge);
+        if (!ao::readingMask || !ao::maskRead.Data() || ao::pendingCount != 1 || ao::MaterialMask(large->hash))
+            throw std::runtime_error("Zero-budget frame did not defer the upload");
+        CheckMaskReset(); // Cancel before polling, including an outstanding kernel operation.
+        Require(device->Reset(&pp), "Reset hidden D3D9 device after pending read");
+        // A car or scenery item can leave the view while its request is in
+        // flight. Expiry must release the head, leaving its budget for the next mask.
+        const unsigned old = static_cast<unsigned>(large - entries.begin());
+        const unsigned next = (old + 1) % pack.count;
+        ao::MaterialMask(large->hash);
+        ao::Service(device, 0, edge);
+        ao::masks[old].lastUse = GetTickCount64() - 1500;
+        ao::MaterialMask(entries[next].hash);
+        DrainMasks(device, 1, edge);
+        // A stale request doesn't count as an upload.
+        if (ao::masks[old].queued || ao::masks[old].texture.Get() || ao::masks[old].retry || ao::readingMask)
+            throw std::runtime_error("Expired read loaded a stale mask");
+        CheckMask(next, edge);
+        ao::masks[next].lastUse = GetTickCount64() - 13000;
+        ao::lastTrim = GetTickCount64() - 1100;
+        ao::Service(device, 0, edge);
+        if (ao::masks[next].texture.Get()) throw std::runtime_error("Idle mask was not trimmed");
+        CheckMaskReset();
+        unsigned prefetches = 0, pending = 0;
+        std::vector<BYTE> reference;
+        const auto started = GetTickCount64();
+        for (unsigned base = 0; base < pack.count; base += ao::pendingMasks.size()) {
+            const unsigned end = std::min(pack.count, base + unsigned(ao::pendingMasks.size()));
+            for (unsigned i = base; i < end; ++i) {
+                if (ao::MaterialMask(entries[i].hash) || ao::MaterialMask(entries[i].hash) ||
+                    ao::pendingCount != i - base + 1)
+                    throw std::runtime_error("Cache collision or duplicate queue entry");
+            }
+            if (end < pack.count && (ao::MaterialMask(entries[end].hash) || ao::masks[end].queued ||
+                                     ao::pendingCount != ao::pendingMasks.size()))
+                throw std::runtime_error("Queue overflow corrupted the next mask");
+            for (unsigned i = base; i < end; ++i) {
+                const auto expected = Expected(entries[i], edge);
+                const auto before = ao::pendingCount;
+                ao::MaterialMask(entries[i].hash);
+                ao::Service(device, 0, edge);
+                if (ao::pendingCount != before || ao::pendingMasks[ao::pendingStart] != i ||
+                    ao::readingMask != expected.Streamed() || ao::masks[i].texture.Get())
+                    throw std::runtime_error("Unexpected prefetch state");
+                if (ao::readingMask) {
+                    ++prefetches;
+                    const auto start = GetTickCount64();
+                    while (ao::maskRead.Poll() == ReadResult::Pending) {
+                        ++pending;
+                        if (GetTickCount64() - start > 5000) throw std::runtime_error("Mask read timeout");
+                        ao::Service(device, 0, edge);
+                        Sleep(1);
+                    }
+                    reference.resize(expected.bytes);
+                    archive.seekg(expected.offset);
+                    if (ao::maskRead.Poll() != ReadResult::Complete || ao::maskRead.Offset() != expected.offset ||
+                        ao::maskRead.Size() != expected.bytes ||
+                        !archive.read(reinterpret_cast<char*>(reference.data()), expected.bytes) ||
+                        std::memcmp(reference.data(), ao::maskRead.Data(), expected.bytes))
+                        throw std::runtime_error("Prefetched mip bytes differ from the archive");
+                    ao::Service(device, 0, edge);
+                    if (ao::masks[i].texture.Get() || ao::pendingCount != before)
+                        throw std::runtime_error("Ready read bypassed zero upload budget");
+                }
+                ao::Service(device, 1, edge);
+                CheckMask(i, edge);
+                if (ao::pendingCount + 1 != before) throw std::runtime_error("Wrong upload count");
+            }
+        }
+        for (unsigned i = pack.count; i; --i) CheckMask(i - 1, edge);
+        if (ao::pendingCount || ao::readingMask || !prefetches)
+            throw std::runtime_error("Nonempty queue after reverse cache traversal");
+        std::printf("PASS edge %u, %u masks, %u prefetched byte comparisons, %u pending polls, %llu ms\n",
+                    edge, pack.count, prefetches, pending, GetTickCount64() - started);
+        CheckMaskReset();
+        for (unsigned i = 0; i < ao::pendingMasks.size(); ++i) ao::MaterialMask(entries[i].hash);
+        DrainMasks(device, budget, edge);
+        for (unsigned i = 0; i < ao::pendingMasks.size(); ++i) CheckMask(i, edge);
+        CheckMaskReset();
+    }
+    CloseHandle(pack.file);
+    pack.file = INVALID_HANDLE_VALUE;
+    std::puts("PASS overflow, deduplication, zero-budget reads, upload limits, cache hits and D3D9 reset");
+}
+
 int main(int argc, char** argv) try {
+    const bool testMasks = argc == 3 && std::string_view(argv[1]) == "--mask-stream";
     const bool testVertexRead = argc == 5 && std::string_view(argv[1]) == "--vertex-read";
     const bool testRepaved = argc == 13 && std::string(argv[10]) == "--repaved";
     const bool testSolar = testRepaved || (argc == 13 && std::string(argv[10]) == "--solar");
@@ -111,8 +288,8 @@ int main(int argc, char** argv) try {
     const bool testRelief = testStreaming || testSolar || (argc == 13 && std::string(argv[10]) == "--relief");
     const bool testPairs = testRelief || (argc == 13 && std::string(argv[10]) == "--pairs");
     const bool testCracks = testPairs || (argc == 11 && std::string(argv[10]) == "--cracks");
-    if (argc != 10 && !testCracks && !testVertexRead)
-        throw std::runtime_error("Pass four world shaders, four car shaders and the pack folder. Use --vertex-read with two large supported vertex shaders and one unsupported vertex shader, or use a material test mode.");
+    if (argc != 10 && !testCracks && !testVertexRead && !testMasks)
+        throw std::runtime_error("Pass four world shaders, four car shaders and the pack folder. Use --mask-stream <UnlimitedCommunity>, --vertex-read with two large supported vertex shaders and one unsupported vertex shader, or a material test mode.");
     constexpr UINT width = 64, height = 32;
     const HWND window = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, width, height,
                                       nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -131,6 +308,12 @@ int main(int argc, char** argv) try {
     D3DADAPTER_IDENTIFIER9 gpu{};
     Require(api->GetAdapterIdentifier(0,0,&gpu), "Identify test GPU");
     std::printf("GPU: %s\n", gpu.Description);
+
+    if (testMasks) {
+        TestMaskStream(device.Get(), pp, argv[2]);
+        DestroyWindow(window);
+        return 0;
+    }
 
     if (testVertexRead) {
         for (int i = 2; i < argc; ++i) {
@@ -361,7 +544,7 @@ int main(int argc, char** argv) try {
     unlimited_textures::TagMaterial(base.Get(),0x4b729211);
     if (render(original.Get(),true) != before)
         throw std::runtime_error("A pending material mask modified the frame");
-    unlimited_material_occlusion::Service(device.Get());
+    DrainMasks(device.Get());
     const auto tagged = render(original.Get(),true);
     unsigned shaded{};
     for (size_t i = 0; i < tagged.size(); ++i) {
@@ -418,13 +601,13 @@ int main(int argc, char** argv) try {
     };
     unlimited_textures::TagMaterial(base.Get(),0x84950648); // OBJ_GUARDRAILSA
     render(original.Get(),true);
-    unlimited_material_occlusion::Service(device.Get());
+    DrainMasks(device.Get());
     const auto trackPixels = validateApplication(before,render(original.Get(),true));
     if (!trackPixels) throw std::runtime_error("No authored guardrail mask reached the world draw");
     if (testRelief) {
         unlimited_textures::TagMaterial(base.Get(),0x032ea50d); // TRN_OLDCONCRETE_SIMPLE
         render(original.Get(),true);
-        unlimited_material_occlusion::Service(device.Get());
+        DrainMasks(device.Get());
         const auto concrete = validateApplication(before,render(original.Get(),true));
         if (!concrete || concrete >= before.size() * 3 / 4)
             throw std::runtime_error("The concrete repair must darken local relief");
@@ -445,7 +628,7 @@ int main(int argc, char** argv) try {
     unlimited_textures::TagMaterial(base.Get(),0xe7b0e36c); // BMWM3GTRE46_MISC
     if (drawMaterial(carOriginal.Get(),carQuad,sizeof(CarVertex),true) != carBefore)
         throw std::runtime_error("A pending car mask modified the draw");
-    unlimited_material_occlusion::Service(device.Get());
+    DrainMasks(device.Get());
     const auto carPixels = validateApplication(carBefore,drawMaterial(carOriginal.Get(),carQuad,sizeof(CarVertex),true));
     if (!carPixels) throw std::runtime_error("No BMW body-detail mask reached the car draw");
     std::printf("Streamed guardrail shade at %u pixels and BMW body-detail shade at %u pixels\n", trackPixels, carPixels);
@@ -468,7 +651,7 @@ int main(int argc, char** argv) try {
     if (testRelief) {
         unlimited_textures::TagMaterial(base.Get(),0x6451fb8c); // COPSPORT_TIRE hub
         drawMaterial(carOriginal.Get(),carQuad,sizeof(CarVertex),true);
-        unlimited_material_occlusion::Service(device.Get());
+        DrainMasks(device.Get());
         const auto hub = validateApplication(carBefore,drawMaterial(carOriginal.Get(),carQuad,sizeof(CarVertex),true));
         if (!hub || hub >= carBefore.size() / 3)
             throw std::runtime_error("The recovered wheel must keep the relief limited to the hub");
@@ -508,7 +691,7 @@ int main(int argc, char** argv) try {
         unlimited_textures::TagMaterial(base.Get(),0x4921de2e); // TRNS_ALL_LA_PAVEMENTA_YL_01
         if (drawMaterial(road.Get(),roadQuad,sizeof(RoadVertex),true) != unshadedRoad)
             throw std::runtime_error("A pending crack mask modified the road draw");
-        unlimited_material_occlusion::Service(device.Get());
+        DrainMasks(device.Get());
         const auto shadedRoad = drawMaterial(road.Get(),roadQuad,sizeof(RoadVertex),true);
         const auto crackPixels = validateApplication(unshadedRoad,shadedRoad);
         unsigned maximumDrop{};
@@ -554,7 +737,7 @@ int main(int argc, char** argv) try {
             const auto selected = unlimited_material_occlusion::ResolveMaterialHash(device.Get(),pair->diffuse,true);
             if (selected != pair->mask) throw std::runtime_error("Wrong mask selected for the bound normal");
             unlimited_material_occlusion::MaterialMask(selected);
-            unlimited_material_occlusion::Service(device.Get());
+            DrainMasks(device.Get());
             auto* texture = unlimited_material_occlusion::MaterialMask(selected);
             if (!texture || texture == prior)
                 throw std::runtime_error("Paired masks must upload as separate textures");

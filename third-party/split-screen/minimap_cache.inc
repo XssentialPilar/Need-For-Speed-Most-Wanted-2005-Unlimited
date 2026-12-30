@@ -1,15 +1,12 @@
-// Split races can keep eight decompressed tiles live. A single tile can exceed
+// Split races can keep sixteen decompressed tiles live. A single tile can exceed
 // 1 MiB, and the game's bottom-up pool aborts when a gap of that size is unavailable.
 // Keep the engine's existing tile ownership, but allocate bounded split tiles
 // outside that pool and pair each allocation with the engine's eviction/cleanup.
-struct MapTile {
-    int id;
-    void* buffer;
-    int length;
-};
+using MapTile = split_map::Tile;
 static_assert(sizeof(MapTile) == 12);
 
-static constexpr int kMapSlots = MAX_PLAYERS * 4 + 1;
+static constexpr int kMapSlots = split_map::slots;
+static_assert(kMapSlots == MAX_PLAYERS * 4 + 1);
 static constexpr int kMaxTileBytes = 8 * 1024 * 1024;
 static void* mapBuffers[kMapSlots]{};
 static bool minimapCacheInstalled = false;
@@ -25,32 +22,25 @@ static void FreeMapTile(void* buffer) {
     ((void(*)(void*))0x4655F0)(buffer);
 }
 
-static void LoadSplitMapTiles(uint8_t* manager, const short* requested, int count) {
+static void LoadSplitMapTiles(uint8_t* manager, const split_map::Request& requested) {
     const int slotCount = At<int>(manager, 4);
     if (slotCount <= 0 || slotCount > kMapSlots) return;
     auto* tiles = reinterpret_cast<MapTile*>(manager + 0x148);
-    short retained[kMapSlots];
-    int retainedCount = 0;
-    for (int slot = 0; slot < slotCount; ++slot) {
-        const auto& tile = tiles[slot];
-        if (tile.buffer && std::find(requested, requested + count, tile.id) != requested + count)
-            retained[retainedCount++] = static_cast<short>(tile.id);
-    }
+    split_map::Resident retained(tiles, slotCount, requested);
     // With only resident tiles requested, the native routine evicts obsolete
     // entries and unregisters their chunks without making any pool allocations.
-    ((UncompressFn)0x5672F0)(manager, retained, retainedCount);
-    const int sourceCount = std::clamp(At<int>(manager, 0), 0, 64);
-    for (int index = 0; index < count; ++index) {
-        const int id = requested[index];
-        if (id < 0 || id >= sourceCount) continue;
+    if (retained.evict)
+        ((UncompressFn)0x5672F0)(manager, retained.ids, retained.count);
+    if (retained.mask == requested.mask) return;
+    const int sourceCount = std::clamp(At<int>(manager, 0), 0, split_map::sources);
+    for (int index = 0; index < requested.count; ++index) {
+        const int id = requested.ids[index];
+        if (id >= sourceCount || (retained.mask & split_map::Bit(id))) continue;
         MapTile* vacant = nullptr;
-        bool loaded = false;
-        for (int slot = 0; slot < slotCount; ++slot) {
-            auto& tile = tiles[slot];
-            if (!tile.buffer) vacant = &tile;
-            else if (tile.id == id) loaded = true;
+        for (int slot = slotCount - 1; slot >= 0; --slot) {
+            if (!tiles[slot].buffer) { vacant = &tiles[slot]; break; }
         }
-        if (loaded || !vacant) continue;
+        if (!vacant) break;
         const auto* source = At<uint8_t*>(manager, 0x48 + 4 * id);
         if (!source) continue;
         const int length = *reinterpret_cast<const int*>(source + 8);

@@ -58,8 +58,21 @@ auto& masks = *new std::array<Mask, std::tuple_size_v<decltype(unlimited_texture
 std::array<unsigned, 64> pendingMasks{};
 unsigned pendingStart{}, pendingCount{};
 ULONGLONG lastTrim{};
+// Only the queue head may own an outstanding read. Keep the kernel request
+// alive through a skipped upload frame and cancel it before closing the file.
+auto& maskRead = *new unlimited_streaming::ArchiveRead;
+bool readingMask{};
+std::array<const unlimited_textures::Entry*, 1024> maskLookup{};
 
 void ResetMasks() {
+    maskRead.Cancel();
+    readingMask = false;
+    auto& file = unlimited_textures::materialOcclusion.readAhead;
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+    }
+    maskLookup.fill(nullptr);
     for (auto& mask : masks) {
         mask.texture.Reset();
         mask.retry = 0;
@@ -97,7 +110,10 @@ std::uint32_t ResolveMaterialHash(IDirect3DDevice9* device, std::uint32_t diffus
 
 IDirect3DTexture9* MaterialMask(std::uint32_t hash) {
     auto& pack = unlimited_textures::materialOcclusion;
-    const auto* entry = unlimited_textures::Find(pack.entries.data(), pack.count, hash);
+    // Draw batches repeatedly use the same small subset of an immutable pack.
+    auto& entry = maskLookup[(hash * 2654435761u) >> 22];
+    if (!entry || entry->hash != hash)
+        entry = unlimited_textures::Find(pack.entries.data(), pack.count, hash);
     if (!entry) return nullptr;
     const auto index = static_cast<unsigned>(entry - pack.entries.data());
     auto& mask = masks[index];
@@ -111,7 +127,28 @@ IDirect3DTexture9* MaterialMask(std::uint32_t hash) {
     return mask.texture.Get();
 }
 
-void LoadMask(IDirect3DDevice9* device, unsigned index, unsigned edgeLimit) {
+bool BeginMaskRead(unsigned index, unsigned edgeLimit) {
+    auto& pack = unlimited_textures::materialOcclusion;
+    const auto& entry = pack.entries[index];
+    unsigned width = entry.width, height = entry.height, offset = entry.offset, bytes = entry.bytes;
+    for (unsigned levels = entry.levels; levels > 1 && std::max(width, height) > edgeLimit; --levels) {
+        const auto skipped = unlimited_textures::Layout(static_cast<D3DFORMAT>(entry.format), width, height).Bytes();
+        offset += skipped;
+        bytes -= skipped;
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    // Small mip chains already use a single batched read. Bound additional
+    // working memory on x86, including when a custom pack is supplied.
+    if (bytes <= 128 * 1024 || bytes > 6 * 1024 * 1024) return false;
+    if (pack.readAhead == INVALID_HANDLE_VALUE)
+        pack.readAhead = ReOpenFile(pack.file, GENERIC_READ, FILE_SHARE_READ,
+                                    FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS);
+    return maskRead.Start(pack.readAhead, offset, bytes);
+}
+
+void LoadMask(IDirect3DDevice9* device, unsigned index, unsigned edgeLimit,
+              const unlimited_streaming::ArchiveRead* staged = nullptr) {
     auto& pack = unlimited_textures::materialOcclusion;
     const auto* entry = &pack.entries[index];
     auto& mask = masks[index];
@@ -119,13 +156,13 @@ void LoadMask(IDirect3DDevice9* device, unsigned index, unsigned edgeLimit) {
     request.Width = entry->width;
     request.Height = entry->height;
     request.Pool = D3DPOOL_MANAGED;
-    *mask.texture.Put() = unlimited_textures::CreateOverride(device, request, entry, edgeLimit, &pack);
+    *mask.texture.Put() = unlimited_textures::CreateOverride(device, request, entry, edgeLimit, &pack, nullptr, staged);
     if (mask.texture.Get()) return;
 
     // Ex devices use a system-memory upload and a default-pool sampled texture.
     Com<IDirect3DTexture9> upload, gpu;
     request.Pool = D3DPOOL_SYSTEMMEM;
-    *upload.Put() = unlimited_textures::CreateOverride(device, request, entry, edgeLimit, &pack);
+    *upload.Put() = unlimited_textures::CreateOverride(device, request, entry, edgeLimit, &pack, nullptr, staged);
     D3DSURFACE_DESC actual{};
     if (!upload.Get() || FAILED(upload->GetLevelDesc(0, &actual))) return;
     unsigned bytes = 0;
@@ -156,17 +193,29 @@ void Service(IDirect3DDevice9* device, unsigned maxUploads = 2, unsigned edgeLim
                 masks[i].texture.Reset();
         lastTrim = now;
     }
-    // Keep large track streaming events out of the draw hook.
-    for (unsigned uploads = 0; pendingCount && uploads < maxUploads;) {
+    // Begin the next read even if another texture used this frame's upload
+    // slot. Never wait for pending I/O on the presentation thread.
+    for (unsigned uploads = 0; pendingCount;) {
         const unsigned index = pendingMasks[pendingStart];
+        auto& mask = masks[index];
+        const bool wanted = now - mask.lastUse < 1000;
+        if (wanted && !readingMask) readingMask = BeginMaskRead(index, edgeLimit);
+        if (uploads >= maxUploads) break;
+        const auto status = readingMask ? maskRead.Poll() : unlimited_streaming::ReadResult::Failed;
+        if (status == unlimited_streaming::ReadResult::Pending) break;
         pendingStart = (pendingStart + 1) % pendingMasks.size();
         --pendingCount;
-        auto& mask = masks[index];
         mask.queued = false;
-        if (now - mask.lastUse >= 1000) continue;
-        LoadMask(device, index, edgeLimit);
-        mask.retry = mask.texture.Get() ? 0 : now + 5000;
-        ++uploads;
+        if (wanted) {
+            // Filesystems without overlapped I/O retain the synchronous path.
+            LoadMask(device, index, edgeLimit, status == unlimited_streaming::ReadResult::Complete ? &maskRead : nullptr);
+            mask.retry = mask.texture.Get() ? 0 : now + 5000;
+            ++uploads;
+        }
+        if (readingMask) {
+            maskRead.Cancel();
+            readingMask = false;
+        }
     }
 }
 

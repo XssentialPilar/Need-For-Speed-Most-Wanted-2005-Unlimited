@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <memory>
+#include <string_view>
 #include "third-party/split-screen/integration.hpp"
 
 namespace UnlimitedController {
@@ -137,6 +139,46 @@ int MenuVirtualPadSlot(bool* physical = nullptr) {
     return device && SUCCEEDED(device->GetDeviceInfo(&details)) ? ResolvePad(details,physical) : -1;
 }
 
+bool MatchesUnlimitedMapper(std::string_view ini) {
+    // Changes to whitespace, comments or key order do not change the mapping.
+    // Reject duplicate assignments and additional bindings (including per-pad
+    // overrides) rather than guessing which buttons Xidi will expose.
+    const auto trim = [](std::string_view s) {
+        const auto first = s.find_first_not_of(" \t\r");
+        if (first == s.npos) return std::string_view{};
+        return s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+    };
+    enum Section { None, Mapper, Custom };
+    Section section = None;
+    unsigned seen = 0;
+    if (ini.find('\0') != ini.npos) return false;
+    if (ini.substr(0, 3) == "\xef\xbb\xbf") ini.remove_prefix(3);
+    while (!ini.empty()) {
+        const auto end = ini.find('\n');
+        const auto line = trim(ini.substr(0, end));
+        ini.remove_prefix(end == ini.npos ? ini.size() : end + 1);
+        if (line.empty() || line.front() == ';' || line.front() == '#') continue;
+        if (line.front() == '[') {
+            if (line == "[Mapper]") section = Mapper;
+            else if (line == "[CustomMapper:UnlimitedPad]") section = Custom;
+            else return false;
+            continue;
+        }
+        const auto eq = line.find('=');
+        if (eq == line.npos) return false;
+        const auto key = trim(line.substr(0, eq));
+        const auto value = trim(line.substr(eq + 1));
+        unsigned field = 0;
+        if (section == Mapper && key == "Type" && value == "UnlimitedPad") field = 1;
+        if (section == Custom && key == "Template" && value == "XInputNative") field = 2;
+        if (section == Custom && key == "TriggerLT" && (value == "Axis(Z, Positive)" || value == "Axis(Z,Positive)")) field = 4;
+        if (section == Custom && key == "TriggerRT" && (value == "Axis(RotZ, Positive)" || value == "Axis(RotZ,Positive)")) field = 8;
+        if (!field || (seen & field)) return false;
+        seen |= field;
+    }
+    return seen == 15;
+}
+
 bool UsesUnlimitedMapper() {
     // Only translate identifiers for the mapper bundled with Unlimited. The
     // same DirectInput index can mean a different physical control in Xidi.
@@ -149,23 +191,22 @@ bool UsesUnlimitedMapper() {
     if (!basename || static_cast<std::size_t>(basename - path) + std::size(fileName) >= MAX_PATH) return false;
     std::wmemcpy(basename + 1, fileName, std::size(fileName));
 
-    constexpr char known[] = "[Mapper]\nType = UnlimitedPad\n\n[CustomMapper:UnlimitedPad]\n"
-                             "Template = XInputNative\nTriggerLT = Axis(Z, Positive)\nTriggerRT = Axis(RotZ, Positive)\n";
     const auto file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
-    std::array<char, 384> bytes{};
+    LARGE_INTEGER size{};
+    const bool valid = GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= 65536;
+    std::unique_ptr<char[]> bytes(valid ? new (std::nothrow) char[size.LowPart] : nullptr);
     DWORD lengthRead = 0;
-    const bool read = ReadFile(file, bytes.data(), bytes.size(), &lengthRead, nullptr);
+    const bool read = bytes && ReadFile(file, bytes.get(), size.LowPart, &lengthRead, nullptr);
     CloseHandle(file);
-    if (!read || lengthRead == bytes.size()) return false;
+    return read && lengthRead == size.LowPart && MatchesUnlimitedMapper({bytes.get(), lengthRead});
+}
 
-    unsigned matched = 0;
-    for (DWORD i = 0; i < lengthRead; ++i) {
-        const auto byte = bytes[i];
-        if (byte == '\r') continue;
-        if (matched >= sizeof(known) - 1 || byte != known[matched++]) return false;
-    }
-    return matched == sizeof(known) - 1;
+bool HasUnlimitedMapper() {
+    // The first controls page can open before DirectInput has loaded Xidi.
+    if (!GetModuleHandleW(L"Xidi.32.dll")) return false;
+    static const bool known = UsesUnlimitedMapper();
+    return known;
 }
 
 const char* __fastcall MenuDeviceName(void* input, void*, int type) {
@@ -262,10 +303,9 @@ void __cdecl WriteBindingLabel(char* target, int type, unsigned action, bool pri
 }
 
 void __fastcall RefreshBindingRows(void* menu, void*) {
-    static const bool knownMapper = UsesUnlimitedMapper();
     bindingMenu = menu;
     const auto type = *reinterpret_cast<const int*>(static_cast<const std::uint8_t*>(menu) + 0xe4);
-    bindingPadSlot = knownMapper && type == 3 ? MenuVirtualPadSlot() : -1;
+    bindingPadSlot = type == 3 && HasUnlimitedMapper() ? MenuVirtualPadSlot() : -1;
     bindingElements = bindingPadSlot < 0 ? unlimited_split_screen::PadElements{} :
         unlimited_split_screen::ReadPadElements(bindingPadSlot);
     reinterpret_cast<void(__thiscall*)(void*)>(imageBase + bindingRowsRva)(menu);
@@ -284,7 +324,7 @@ void __fastcall SetControllerDefaults(void* input, void*) {
     details.dwSize = sizeof(details);
     bool physical = false;
     if (FAILED(device->GetDeviceInfo(&details)) || ResolvePad(details,&physical) < 0) return;
-    if (physical && !UsesUnlimitedMapper()) return;
+    if (physical && !HasUnlimitedMapper()) return;
 
     ApplyBindings(reinterpret_cast<ActionEntry*>(imageBase + actionTableRva));
 }
@@ -362,8 +402,7 @@ void __cdecl PollPrecise() {
     if (slot < 0 || (!physicalSample &&
         *reinterpret_cast<const unsigned*>(imageBase + 0x525e90) != 6)) return;
     // Xidi can load later than the renderer. Resolve its mapper on first use.
-    static const bool knownMapper = UsesUnlimitedMapper();
-    if (!knownMapper) return;
+    if (!HasUnlimitedMapper()) return;
     useSample = true;
     sample = {};
     DWORD pid = 0;

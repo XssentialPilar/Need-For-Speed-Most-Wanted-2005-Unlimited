@@ -10,7 +10,10 @@ param(
     [string]$XboxDotnet,
     [switch]$ConsoleUpdateOnly,
     [switch]$RuntimeOnly,
-    [switch]$Compact,
+    [Alias('Compact')][switch]$Standard,
+    [string]$StandardSource,
+    [string]$StandardTrackDelta,
+    [string]$StandardOpeningVp6,
     [string]$XboxVaultDirectory,
     [string]$VerifiedTexturePack,
     [string]$NtscMovieBundle,
@@ -25,16 +28,152 @@ param(
     [string]$RoadSurfacesPack,
     [string]$SolarOccluderDirectory,
     [string]$ScratchDirectory = ([IO.Path]::GetTempPath()),
-    [string]$VerifiedCinematicCatalog
+    [string]$VerifiedCinematicCatalog,
+    # Optional release checks receive the candidate setup and staged runtime.
+    # Throw or return a nonzero native exit code to cancel publication.
+    [scriptblock]$VerifyPackage
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Publish-UnlimitedSetup {
+    param(
+        [string]$Compiler, [string[]]$Defines, [string]$ScriptPath,
+        [string]$Destination, [string]$Filename, [string]$RuntimePath,
+        [bool]$Spanned, [bool]$Standard, [scriptblock]$VerifyPackage
+    )
+    # Inno truncates previous outputs even when compilation fails. Build in a
+    # private sibling directory so the final renames stay on the same volume.
+    $work = Join-Path $Destination ('.build-' + [Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($work)
+    $keep = $false
+    $lock = $null
+    try {
+        & $Compiler @Defines "/O$work" $ScriptPath
+        if ($LASTEXITCODE) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
+        $candidate = Join-Path $work $Filename
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
+        $declared = [regex]::Match([IO.File]::ReadAllText($ScriptPath), '(?im)^VersionInfoVersion=([\d.]+)').Groups[1].Value
+        $actual = ($version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart, $version.FilePrivatePart) -join '.'
+        if (!$declared -or $actual -ne $declared -or
+            ($Standard -and $version.FileDescription -notmatch '\bStandard\b')) {
+            throw "Unexpected installer metadata in $Filename ($actual, $($version.FileDescription))"
+        }
+        $names = @()
+        if ($Spanned) {
+            $stem = [IO.Path]::GetFileNameWithoutExtension($Filename)
+            $count = @(Get-ChildItem -LiteralPath $work -File -Filter "$stem-*.bin").Count
+            if (!$count) { throw 'Full installer data is missing.' }
+            for ($i = 1; $i -le $count; ++$i) { $names += "$stem-$i.bin" }
+        }
+        $names += $Filename
+        $hashes = @{}
+        foreach ($name in $names) {
+            $file = Get-Item -LiteralPath (Join-Path $work $name)
+            if (!$file.Length) { throw "Empty installer output: $name" }
+            if ($Standard -or $VerifyPackage) {
+                $hashes[$name] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+        if ($VerifyPackage) {
+            & $VerifyPackage $candidate $RuntimePath | ForEach-Object {
+                if ($_ -is [bool] -and !$_) { throw 'Package verification returned false.' }
+                Write-Output $_
+            }
+            if ($LASTEXITCODE) { throw "Package verification failed ($LASTEXITCODE)" }
+            foreach ($name in $names) {
+                if ((Get-FileHash -LiteralPath (Join-Path $work $name) -Algorithm SHA256).Hash -ne $hashes[$name]) {
+                    throw "Installer changed during verification: $name"
+                }
+            }
+        }
+        # Serialize the short commit including the read/merge of a shared manifest.
+        $lock = [IO.FileStream]::new((Join-Path $Destination '.unlimited-publish.lock'),
+            [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+        if ($Standard) {
+            $manifest = 'SHA256SUMS.txt'
+            $existing = Join-Path $Destination $manifest
+            $lines = @()
+            if ([IO.File]::Exists($existing)) {
+                $pattern = '^[0-9a-f]{64}\s+\*?' + [regex]::Escape($Filename) + '\s*$'
+                $lines = @([IO.File]::ReadAllLines($existing) | Where-Object { $_ -notmatch $pattern })
+            }
+            $lines += $hashes[$Filename] + '  ' + $Filename
+            [IO.File]::WriteAllLines((Join-Path $work $manifest), [string[]]$lines, [Text.UTF8Encoding]::new($false))
+            $names += $manifest
+        }
+        # Replace each existing member atomically. Restore earlier members if
+        # a later file in the set (BIN, EXE or manifest) cannot be committed.
+        $undo = [Collections.Stack]::new()
+        try {
+            foreach ($name in $names) {
+                $source = Join-Path $work $name
+                $target = Join-Path $Destination $name
+                $backup = $source + '.previous'
+                $undo.Push(@{Source=$source; Target=$target; Backup=$backup})
+                if ([IO.File]::Exists($target)) {
+                    [IO.File]::Replace($source, $target, $backup)
+                } else {
+                    [IO.File]::Move($source, $target)
+                }
+            }
+        } catch {
+            $failure = $_
+            foreach ($entry in $undo) {
+                try {
+                    if ([IO.File]::Exists($entry.Backup)) {
+                        if ([IO.File]::Exists($entry.Target)) {
+                            [IO.File]::Replace($entry.Backup, $entry.Target, ($entry.Source + '.rejected'))
+                        } else {
+                            [IO.File]::Move($entry.Backup, $entry.Target)
+                        }
+                    } elseif (![IO.File]::Exists($entry.Source)) {
+                        [IO.File]::Move($entry.Target, $entry.Source)
+                    }
+                } catch {
+                    $keep = $true
+                    Write-Warning "Rollback incomplete. Recovery files retained in $work. $_"
+                }
+            }
+            throw $failure
+        }
+        Write-Output (Join-Path $Destination $Filename)
+    } finally {
+        if ($lock) { $lock.Dispose() }
+        if (!$keep) {
+            # The compiler only creates direct children. Never recurse through
+            # directories a verification command might have added.
+            try {
+                foreach ($path in [IO.Directory]::GetFiles($work)) { [IO.File]::Delete($path) }
+                [IO.Directory]::Delete($work)
+            } catch {
+                Write-Warning "Temporary installer files retained in $work. $_"
+            }
+        }
+    }
+}
+
 $project = Split-Path $PSScriptRoot
 $includeConsoleVault = $XboxAttribulator -or $XboxVaultDirectory
 $includeRemaster = $TextureArchive -or $VerifiedTexturePack
-if ($Compact -and (-not $XboxComplexDirectory -or -not ($XboxGlobal -or $VerifiedRuntime) -or -not $includeConsoleVault -or
+if ($StandardSource -or $StandardTrackDelta) {
+    if (!$Standard -or !$StandardSource -or !$StandardTrackDelta -or !$VerifiedRuntime -or $XboxComplexDirectory -or
+        $XboxGlobal -or $includeConsoleVault -or $RuntimeOnly -or $ConsoleUpdateOnly -or $includeRemaster) {
+        throw 'Use -StandardSource and -StandardTrackDelta together with -Standard and a verified console runtime.'
+    }
+    $StandardSource = (Resolve-Path -LiteralPath $StandardSource).Path
+    $community = Join-Path $StandardSource 'UnlimitedCommunity'
+    if (!$MaterialOcclusionPack) { $MaterialOcclusionPack = Join-Path $community 'MaterialOcclusion.bin' }
+    if (!$RoadSurfacesPack) { $RoadSurfacesPack = Join-Path $community 'RoadSurfaces.bin' }
+    if (!$SolarOccluderDirectory) { $SolarOccluderDirectory = $community }
+    if (!$HevcBundle) { $HevcBundle = Join-Path $StandardSource 'MOVIES_HEVC' }
+    if (!$DiscxPayload) { $DiscxPayload = Join-Path $community 'Discx' }
+} elseif ($Standard -and (-not $XboxComplexDirectory -or -not ($XboxGlobal -or $VerifiedRuntime) -or -not $includeConsoleVault -or
                    $RuntimeOnly -or $ConsoleUpdateOnly -or $includeRemaster)) {
-    throw 'Compact setup requires XboxComplexDirectory, XboxGlobal or a verified console runtime, and either XboxAttribulator or XboxVaultDirectory. It excludes the 8K remaster, RuntimeOnly, and ConsoleUpdateOnly.'
+    throw 'Standard setup requires XboxComplexDirectory, XboxGlobal or a verified console runtime, and either XboxAttribulator or XboxVaultDirectory. It excludes the 8K remaster, RuntimeOnly, and ConsoleUpdateOnly.'
+}
+if ($StandardOpeningVp6 -and (!$Standard -or !$HevcBundle)) {
+    throw 'The localized opening requires -Standard and its matching HEVC bundle.'
 }
 if ($RuntimeOnly -and $HudGameDirectory) {
     throw 'Use either -RuntimeOnly or -HudGameDirectory.'
@@ -57,7 +196,7 @@ if ($VerifiedTexturePack -and $RuntimeOnly) {
 if ($ConsoleUpdateOnly -and (-not $XboxComplexDirectory -or $RuntimeOnly -or $includeRemaster)) {
     throw 'The console update requires -XboxComplexDirectory and an existing Unlimited installation.'
 }
-if ($NtscMovieBundle -and ($Compact -or $RuntimeOnly -or $ConsoleUpdateOnly -or
+if ($NtscMovieBundle -and ($Standard -or $RuntimeOnly -or $ConsoleUpdateOnly -or
     -not $includeRemaster -or -not $XboxComplexDirectory)) {
     throw '-NtscMovieBundle requires the full setup with the console pack and 8K remaster.'
 }
@@ -130,6 +269,7 @@ try {
     foreach ($hbaoName in $hbaoChecksums.Keys) {
         $hbaoDll = Join-Path $aoDestination $hbaoName
         $hbaoSource = Join-Path $project "dist/ambient-occlusion/upstream/HBAOPlus/lib/$hbaoName"
+        if ($StandardSource) { $hbaoSource = Join-Path $community "AmbientOcclusion/$hbaoName" }
         if ($HbaoRuntime -and $hbaoName -eq 'GFSDK_SSAO_D3D11.win32.dll') { $hbaoSource = $HbaoRuntime }
         if (Test-Path -LiteralPath $hbaoSource -PathType Leaf) {
             Copy-Item -LiteralPath $hbaoSource -Destination $hbaoDll
@@ -163,7 +303,7 @@ try {
         & (Join-Path $project 'third-party/discx-codec/build.ps1') -Destination $stage
     }
     $setupDll = Join-Path $stage 'unlimited-setup-private.dll'
-    & i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $PSScriptRoot 'setup_private.c') (Join-Path $PSScriptRoot 'setup_private.def') -lkernel32 -lbcrypt -o $setupDll
+    & i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' (Join-Path $PSScriptRoot 'setup_private.c') (Join-Path $PSScriptRoot 'setup_private.def') -lkernel32 -lbcrypt -lgdi32 -o $setupDll
     if ($LASTEXITCODE) { throw "Setup DLL compilation failed ($LASTEXITCODE)" }
 
     if (-not $ConsoleUpdateOnly -and -not (Test-Path -LiteralPath (Join-Path $LegacyUcrt 'ucrtbase.dll') -PathType Leaf)) { throw "Missing the Windows SDK x86 UCRT redistributable: $LegacyUcrt" }
@@ -277,6 +417,20 @@ try {
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
             Copy-Item -LiteralPath (Join-Path $hevcRoot $file) -Destination $target
         }
+        if ($Standard) {
+            if (!$StandardOpeningVp6) {
+                $StandardOpeningVp6 = Join-Path (Split-Path $hevcRoot) 'MOVIES_HD/ealogo_spanish_pal.vp6'
+            }
+            $opening = Join-Path $stage 'ealogo_spanish_pal.vp6'
+            Copy-Item -LiteralPath $StandardOpeningVp6 -Destination $opening
+            $vp6Hash = (Get-FileHash -LiteralPath $opening).Hash.ToLowerInvariant()
+            $mp4Hash = (Get-FileHash -LiteralPath (Join-Path $hevcTarget 'ealogo_spanish_pal.mp4')).Hash.ToLowerInvariant()
+            if ($vp6Hash -ne 'cbb87cd530bc3e83fe1e5737af54971e028ba4c7f4ecd53d6d91917edde4e987' -or
+                $mp4Hash -ne 'd230fff045d30ae869fc068b4bb54fb256eb22a68ebc1fbaab72dccfce62511d') {
+                throw 'Standard requires the matching 119-frame Spanish VP6 and HEVC opening.'
+            }
+            $defines += @("/DStandardVp6Hash=$vp6Hash", "/DStandardMp4Hash=$mp4Hash")
+        }
         $defines += '/DEmbeddedHevcOpening'
     }
     $filename = 'NFSMW-Unlimited-Setup.exe'
@@ -287,14 +441,15 @@ try {
         $defines += '/DRuntimeOnlyBuild'
         $filename = 'NFSMW-Unlimited-Runtime-Setup.exe'
     } else {
-        if ($Compact) {
-            $defines += '/DCompactBuild'
-            $filename = 'NFSMW-Unlimited-Compact-Setup.exe'
+        if ($Standard) {
+            $defines += '/DStandardBuild'
+            $filename = 'NFSMW-Unlimited-Standard-Setup.exe'
         }
         $sourceRoot = (Resolve-Path -LiteralPath $HudGameDirectory).Path
         $manifestPath = Join-Path $PSScriptRoot 'upscaled-hud-checksums.tsv'
         $manifest = Import-Csv -LiteralPath $manifestPath -Delimiter "`t" -Header Relative, Original, HD
         $staged = [System.Collections.Generic.HashSet[string]]::new()
+        [long]$hudBytes = 0
         $entries = foreach ($asset in $manifest) {
             $source = Join-Path $sourceRoot $asset.Relative
             if ((Get-FileHash -LiteralPath $source).Hash -ne $asset.HD) {
@@ -306,6 +461,7 @@ try {
                 if ((Get-FileHash -LiteralPath $target).Hash -ne $asset.HD) {
                     throw "Could not stage HD asset: $($asset.Relative)"
                 }
+                $hudBytes += (Get-Item -LiteralPath $target).Length
                 'Source: "{0}"; Flags: dontcopy' -f $target
             }
         }
@@ -313,6 +469,7 @@ try {
         $include = Join-Path $stage 'EmbeddedHudPayload.iss'
         [IO.File]::WriteAllLines($include, [string[]]$entries, [Text.UTF8Encoding]::new($true))
         $defines += "/DEmbeddedHudPayload=$include"
+        $defines += "/DEmbeddedHudBytes=$hudBytes"
     }
     if ($NtscMovieBundle) {
         $bundle = (Resolve-Path -LiteralPath $NtscMovieBundle).Path
@@ -398,7 +555,7 @@ try {
         if (-not $ConsoleUpdateOnly) {
             $textureArgs = @('--xbox-complex', $gameData)
             $audioArgs = @()
-            if ($Compact) {
+            if ($Standard) {
                 $textureArgs += '--deduplicate-content'
                 $audioArgs += '--engines-only'
             }
@@ -406,13 +563,13 @@ try {
             if ($LASTEXITCODE) { throw "Console texture compilation failed ($LASTEXITCODE)" }
             & py.exe -3 (Join-Path $PSScriptRoot 'stage_console_audio.py') $console $gameData $stage @audioArgs
             if ($LASTEXITCODE) { throw "Console audio staging failed ($LASTEXITCODE)" }
-            if (-not $Compact) {
+            if (-not $Standard) {
                 Copy-Item -LiteralPath (Join-Path $console 'LICENSE') -Destination (Join-Path $stage 'Xbox360Stuff-LICENSE.txt')
             }
             $defines += '/DEmbeddedConsolePack'
         }
         $trackDelta = Join-Path $console 'Install-Part-3.ups'
-        if ($Compact) {
+        if ($Standard) {
             if ((Get-FileHash -LiteralPath $trackDelta).Hash -ne '62202B1B3D7AFB3CA8B285D326A06E6A3ABE063A22FC58127737C2CE63199849') {
                 throw 'Unsupported console track delta'
             }
@@ -435,9 +592,14 @@ try {
             $defines += '/DEmbeddedConsoleVault'
         }
     }
-    & $Compiler @defines "/O$output" (Join-Path $PSScriptRoot 'Unlimited.iss')
-    if ($LASTEXITCODE) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
-    Write-Output (Join-Path $output $filename)
+    if ($StandardSource) {
+        & py.exe -3 -B (Join-Path $PSScriptRoot 'stage_standard.py') $StandardSource $StandardTrackDelta $stage
+        if ($LASTEXITCODE) { throw "Standard asset verification failed ($LASTEXITCODE)" }
+        $defines += @('/DEmbeddedConsolePack', '/DEmbeddedConsolePlatforms', '/DEmbeddedConsoleVault')
+    }
+    Publish-UnlimitedSetup -Compiler $Compiler -Defines $defines -ScriptPath (Join-Path $PSScriptRoot 'Unlimited.iss') `
+        -Destination $output -Filename $filename -RuntimePath $runtime -Spanned ([bool]$NtscMovieBundle) `
+        -Standard ([bool]$Standard) -VerifyPackage $VerifyPackage
 } finally {
     $resolvedStage = (Resolve-Path -LiteralPath $stage).Path
     if ((Split-Path -Parent $resolvedStage) -eq $scratchRoot.TrimEnd('\') -and

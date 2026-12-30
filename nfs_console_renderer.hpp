@@ -153,6 +153,10 @@ const char* SelectWorldRenderer() {
     auto* module = LoadLibraryW(path);
     if (!module) return "component loading failed";
     const auto image = reinterpret_cast<std::uintptr_t>(module);
+    if (!display_targets::InstallWorldSize(image)) {
+        FreeLibrary(module);
+        return "incompatible world target sizing";
+    }
     auto* cfg = reinterpret_cast<char*>(image + 0x60fb8);
     const auto configLength = GetFullPathNameA("UnlimitedCommunity\\World360.ini", MAX_PATH, cfg, nullptr);
     if (!configLength || configLength >= MAX_PATH) { FreeLibrary(module); return "configuration path unavailable"; }

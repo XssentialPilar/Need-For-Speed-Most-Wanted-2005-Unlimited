@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nfs_race_hud_layout.hpp"
+#include "nfs_tachometer.hpp"
 
 namespace {
 
@@ -287,9 +288,13 @@ void __fastcall LayoutRaceHud(std::uint8_t* hud, void*) {
     const auto previousMode = hud[0x330];
     auto* map = HudField<void*>(hud, 0x320);
     GameFunction<void (__thiscall*)(void*)>(0x1696c0)(hud);
-    if (unlimited_split_screen::RaceActive()) return;
     const auto* package = HudField<const char*>(hud, 0x24);
     if (!package || GameValue<std::uint32_t>(gameFlowStateRva) != 6) return;
+    mw_tachometer::Align(hud, reinterpret_cast<std::uintptr_t>(engine),
+        GameFunction<void* (__cdecl*)(std::uint32_t, int, int)>(0x103400),
+        GameFunction<void (__cdecl*)(void*, std::uint32_t)>(0x115b90),
+        GameFunction<void (__cdecl*)(void*, float)>(0x114fb0));
+    if (unlimited_split_screen::RaceActive()) return;
     if (_stricmp(raceHudPackage, package) != 0)
         std::snprintf(raceHudPackage, sizeof(raceHudPackage), "%s", package);
     if (captureHudInstruments) captureHudInstruments(hud);

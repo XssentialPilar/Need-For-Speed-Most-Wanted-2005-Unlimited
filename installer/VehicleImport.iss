@@ -9,22 +9,11 @@ var
   VehicleArchives: array of TVehicleArchive;
   VehicleArchivesCompatible: Boolean;
 
-function VehicleFileAttributes(Name: string): LongWord;
-  external 'GetFileAttributesW@kernel32.dll stdcall setuponly';
-
-function VehiclePathIsRedirected(Name: string): Boolean;
-var
-  Attributes: LongWord;
-begin
-  Attributes := VehicleFileAttributes(Name);
-  Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);
-end;
-
 procedure PrepareVehicleArchives;
 var
   Lines: TArrayOfString;
   I, Separator: Integer;
-  Root, Entry, Relative, StockHash, InstalledHash, Target, Digest: string;
+  Root, Entry, Relative, StockHash, InstalledHash, Digest: string;
 begin
   VehicleArchivesCompatible := False;
   ExtractTemporaryFile('vehicle-archives.txt');
@@ -42,15 +31,12 @@ begin
     InstalledHash := Copy(Entry, Separator + 1, Length(Entry));
     if (Relative = '') or (Length(StockHash) <> 64) or (Length(InstalledHash) <> 64) then
       RaiseException('The vehicle archive checklist is invalid.');
-    Target := Root + Relative;
-    if VehiclePathIsRedirected(Root + 'CARS') or VehiclePathIsRedirected(ExtractFileDir(Target)) or
-       VehiclePathIsRedirected(Target) then begin
-      Log('Vehicle remaster skipped because a vehicle path is redirected. ' + Relative);
+    if not OptionalTarget(Root, Relative, Digest) then begin
+      PreserveAsset('Vehicle remaster skipped, missing, protected or redirected archive:', Relative);
       Exit;
     end;
-    Digest := AssetDigest(Target);
     if (CompareText(Digest, StockHash) <> 0) and (CompareText(Digest, InstalledHash) <> 0) then begin
-      Log('Vehicle remaster skipped because a vehicle archive is missing or locally modified. ' + Relative);
+      PreserveAsset('Vehicle remaster skipped, locally modified archive:', Relative);
       Exit;
     end;
     VehicleArchives[I].Relative := Relative;

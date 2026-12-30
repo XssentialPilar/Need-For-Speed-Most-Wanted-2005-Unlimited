@@ -1,8 +1,23 @@
 # Changelog
 
+## v1.1.1 · Standard Edition
+
+[Release notes](docs/releases/v1.1.1.md) · [Installation guides](docs/installation/README.md) · [Seven changes in pictures](docs/images/v1.1.1/README.md) · [Checksums](docs/checksums/v1.1.1.txt)
+
+- Kept the active screen size through startup quality presets and device resets to address a garage and menu rendering in the upper-left corner.
+- The 50-segment progress bar has smoother edges, a transparent background and a short highlight that follows the transfer. Setup respects the Windows animation preference.
+- Verified the original executable backup before enabling Large Address Aware. Updates skip identical runtime and controller libraries. Optional track generation reports both writing and verification.
+- Redesigned Setup around game screenshots, combined optional components, added localized directory checks and a progress meter. The new preparation step checks temporary space and can extract individual HUD repairs. A failed build keeps the last working package.
+- Renamed Compact to Standard Edition and combined the fixes with its existing assets in one installer.
+- Accepted PC 1.3 executable variants with compatible code and data layouts. Setup preserves locally modified HUD sets and skips unavailable optional assets. It generates the alternate track with a bounded buffer.
+- Removed the extra steering ramp for shared keyboards in split screen. The tachometer now selects its scale per car and shows engine RPM through deceleration, idle and shutdown.
+- Reduced repeated minimap searches and HUD layout work. Improved capture cleanup on device reset and prefetching of large material masks.
+- Forwarded Direct3D 9Ex creation and performance marker calls used by compatible graphics tools. [Verification and remaining checks](docs/verification-1.1.1.md)
+- Paired the Spanish 4K opening with its 119-frame localized VP6 so playback can use the correct duration on a clean installation. Existing custom videos take priority.
+
 ## v1.1.0 · Stable
 
-[Full Edition](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [GitHub downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0) · [Installation guides](docs/installation/README.md) · [Verification](docs/verification-1.1.0.md)
+[Full Edition](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [GitHub downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0) · [Installation guides](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/blob/v1.1.0/docs/installation/README.md) · [Verification](docs/verification-1.1.0.md)
 
 - Integrated the SDL3 controller routing fix for PlayStation and other supported gamepads, with refreshed device polling, analog response and rumble adjustments.
 - Updated material occlusion, solar shadow receivers, vehicle lighting, depth handling and scenic blur. Added regression tests for ceiling artifacts, lighting and controller routing.
@@ -83,7 +98,7 @@ This beta introduces native save recovery, Xbox 360 world effects in local split
 
 - Combines the HD interface, runtime, Xbox 360 graphics and engine sounds, and the console update in a single 501.7 MB installer.
 - The complete edition supplies the optional 8K remaster and Xbox 360 soundtrack. The compact edition retains all seven texture quality choices and applies the saved profile to installed textures.
-- The compact installer generates the verified alternate track from a small delta against the stock PC track archive and shares storage for byte-identical console mip chains. [Compact build instructions](docs/build.md#compact-all-in-one-installer)
+- The compact installer generates the verified alternate track from a small delta against the stock PC track archive and shares storage for byte-identical console mip chains. [Current build instructions](docs/build.md#standard-all-in-one-installer)
 
 ### Save integrity and recovery
 

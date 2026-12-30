@@ -1,29 +1,51 @@
-﻿Most Wanted Unlimited v1.1.0
-
+﻿Need for Speed Most Wanted (2005)  ·  Unlimited 1.1.1
 Download e installazione
 
-1. Scegli un pacchetto. Tutti richiedono Most Wanted (2005) originale per PC Windows, versione 1.3.
-• Edizione compatta (777 MB). Scarica NFSMW-Unlimited-Compact-Setup.exe da GitHub per installare o aggiornare Unlimited.
-• Edizione completa (14,22 GB). Scarica NFSMW-Unlimited-Setup.exe e NFSMW-Unlimited-Setup-1.bin da Google Drive. Conserva entrambi i file nella stessa cartella. L’edizione aggiunge texture 8K, la colonna sonora Xbox 360, 69 filmati NTSC localizzati e 209 file dei veicoli rimasterizzati.
-   32 scene in 4K · Voci in base ai video installati (ES / EN) · HEVC 3840 × 2160 · 30 FPS
-• Aggiornamento console (591 MB). Scarica NFSMW-Unlimited-Console-Update.exe da GitHub se Unlimited include già il pacchetto di texture Xbox 360.
-2. Verifica l’hash SHA-256 di ciascun file scaricato. Apri SHA256-GITHUB.url per l’edizione compatta o l’aggiornamento console e SHA256-FULL.url per entrambi i file dell’edizione completa. Sostituisci il nome di esempio nel comando PowerShell qui sotto.
-3. Chiudi il gioco e fai una copia dei salvataggi. Avvia l’EXE scelto e seleziona la cartella di gioco che contiene speed.exe. Per l’edizione completa avvia l’EXE dalla stessa cartella del BIN corrispondente.
-4. Apri il gioco tramite il collegamento abituale. Per usare il renderer Xbox 360, seleziona DirectX 9, attiva gli effetti Xbox 360 nelle opzioni video e riavvia il gioco.
+È richiesto il gioco originale per Windows, versione 1.3, già installato. Se vuoi i
+contenuti extra della Full Edition, leggi prima l’ultima sezione.
 
-PowerShell
-# Full
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Setup.exe', '.\NFSMW-Unlimited-Setup-1.bin' -Algorithm SHA256
-# Compact
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Compact-Setup.exe' -Algorithm SHA256
-# Console Update
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Console-Update.exe' -Algorithm SHA256
+Standard Edition 1.1.1  ·  GitHub  ·  1,09 GB
+─────────────────────────────────────────────
+
+1. Apri DOWNLOAD.url e scarica il programma di installazione di Standard per
+   installare o aggiornare Unlimited.
+   NFSMW-Unlimited-Standard-Setup.exe
+
+2. Apri PowerShell nella cartella di download. Confronta il risultato con il valore
+   dell’EXE in SHA256SUMS.txt (SHA256-GITHUB.url). Se i valori non coincidono,
+   scarica di nuovo il file prima di installarlo.
+
+   PowerShell  ·  SHA-256
+   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Standard-Setup.exe').Hash
+
+3. Chiudi il gioco e fai una copia dei salvataggi. Avvia l’EXE di Standard e
+   seleziona la cartella del gioco che contiene speed.exe. Lascia vuoto il campo
+   dei filmati per mantenere quelli attuali.
+
+4. Apri il gioco tramite il collegamento abituale. Per usare il renderer Xbox 360,
+   seleziona DirectX 9, attiva gli effetti Xbox 360 nelle opzioni video e riavvia
+   il gioco.
 
 DOWNLOAD.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0
+https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe
 
 SHA256-GITHUB.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/SHA256SUMS.txt
+https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt
+
+Full Edition 1.1.0  ·  Contenuti facoltativi  ·  Google Drive  ·  14,22 GB
+──────────────────────────────────────────────────────────────────────────
+
+Questa edizione precedente include texture 8K, veicoli rimasterizzati, la colonna
+sonora Xbox 360 e 32 scene in 4K. Se hai già installato Full, installa solo
+Standard.
+
+Scarica entrambi i file da FULL.url e salvali nella stessa cartella senza
+rinominarli. Confronta i due risultati con i valori in SHA256-FULL.url. Se
+coincidono entrambi, avvia prima l’EXE di Full e poi installa Standard 1.1.1 nella
+stessa cartella del gioco.
+
+(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup.exe').Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup-1.bin').Hash
 
 FULL.url
 https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link

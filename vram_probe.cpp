@@ -12,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <new>
+#include "nfs_game_layout.h"
 #include "nfs_controller.hpp"
 #include "nfs_frame_pacing.hpp"
 #include "nfs_discx.hpp"
@@ -161,9 +162,14 @@ HMODULE SystemD3D9() {
     return library;
 }
 
-IDirect3D9* SystemFactory(UINT sdkVersion) {
+template<class T>
+T SystemGraphicsFunction(const char* name) {
     const auto library = SystemD3D9();
-    static const auto create = library ? reinterpret_cast<Create9>(GetProcAddress(library, "Direct3DCreate9")) : nullptr;
+    return library ? reinterpret_cast<T>(GetProcAddress(library, name)) : nullptr;
+}
+
+IDirect3D9* SystemFactory(UINT sdkVersion) {
+    static const auto create = SystemGraphicsFunction<Create9>("Direct3DCreate9");
     return create ? create(sdkVersion) : nullptr;
 }
 
@@ -186,15 +192,17 @@ void LoadGraphicsAdapters(IDirect3D9* factory) {
 }
 
 bool IsTrackedBuild(HMODULE module) {
+    if (reinterpret_cast<std::uintptr_t>(module) != 0x400000) return false;
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(module);
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(bytes);
-    if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 4096) return false;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || !MwGameNtOffset(dos->e_lfanew)) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(bytes + dos->e_lfanew);
     constexpr std::uint8_t signature[] = {
         0xb8,0x00,0x40,0xef,0x07,0x74,0x0b,0x81,0xee,0x00,0x00,0x04,0x00,0xb8,0x00,0x40,0xeb,0x07
     };
-    return nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 &&
-           nt->FileHeader.TimeDateStamp == 0x438e4c8c && nt->OptionalHeader.SizeOfImage == 0x678e4e &&
+    return MwGameHeader(nt) &&
+           MwGameSections(reinterpret_cast<const IMAGE_SECTION_HEADER*>(nt + 1)) &&
+           MwGameTables(bytes + MwGameTableRva) &&
            std::memcmp(bytes + 0x264a35, signature, sizeof(signature)) == 0;
 }
 
@@ -470,6 +478,7 @@ bool SelectWindowMode(unlimited_display::Mode mode) {
 } // namespace
 
 #include "nfs_aspect.hpp"
+#include "nfs_display_targets.hpp"
 #include "nfs_hud.hpp"
 #include "nfs_hd_cursor.hpp"
 #include "nfs_brand.hpp"
@@ -2243,11 +2252,8 @@ HRESULT WINAPI ProbeDevice(IDirect3D9* d3d, UINT ordinal, D3DDEVTYPE type, HWND 
         requestedGpuOrdinal = unlimited_gpu::noOrdinal;
         GameValue<UINT>(graphicsOrdinal) = D3DADAPTER_DEFAULT;
         ConfigureDisplayCapabilities();
-        if (nativeMode.Width && nativeMode.Height) {
-            parameters->BackBufferWidth = nativeMode.Width;
-            parameters->BackBufferHeight = nativeMode.Height;
-            parameters->FullScreen_RefreshRateInHz = parameters->Windowed ? 0 : nativeMode.RefreshRate;
-        }
+        *parameters = requested;
+        ApplyAdapterRetryMode(d3d, D3DADAPTER_DEFAULT, *parameters);
         return ProbeDevice(d3d, D3DADAPTER_DEFAULT, type, window, behavior, parameters, device);
     }
     if (FAILED(result) && !trackedDevice && device == &GameValue<IDirect3DDevice9*>(0x582bdc)) {
@@ -2359,6 +2365,50 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     return TRUE;
 }
 
+// A renderer or companion tool may import the Ex factory or the profiling
+// API at startup. Keep these calls independent of the game's device state.
+extern "C" HRESULT WINAPI Direct3DCreate9Ex(UINT sdkVersion, IDirect3D9Ex** factory) {
+    static const auto create = SystemGraphicsFunction<decltype(&Direct3DCreate9Ex)>("Direct3DCreate9Ex");
+    if (!factory) return D3DERR_INVALIDCALL;
+    *factory = nullptr;
+    return create ? create(sdkVersion, factory) : D3DERR_NOTAVAILABLE;
+}
+
+extern "C" int WINAPI D3DPERF_BeginEvent(D3DCOLOR color, const WCHAR* name) {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_BeginEvent)>("D3DPERF_BeginEvent");
+    return call ? call(color, name) : -1;
+}
+
+extern "C" int WINAPI D3DPERF_EndEvent() {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_EndEvent)>("D3DPERF_EndEvent");
+    return call ? call() : -1;
+}
+
+extern "C" DWORD WINAPI D3DPERF_GetStatus() {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_GetStatus)>("D3DPERF_GetStatus");
+    return call ? call() : 0;
+}
+
+extern "C" BOOL WINAPI D3DPERF_QueryRepeatFrame() {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_QueryRepeatFrame)>("D3DPERF_QueryRepeatFrame");
+    return call ? call() : FALSE;
+}
+
+extern "C" void WINAPI D3DPERF_SetMarker(D3DCOLOR color, const WCHAR* name) {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_SetMarker)>("D3DPERF_SetMarker");
+    if (call) call(color, name);
+}
+
+extern "C" void WINAPI D3DPERF_SetOptions(DWORD options) {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_SetOptions)>("D3DPERF_SetOptions");
+    if (call) call(options);
+}
+
+extern "C" void WINAPI D3DPERF_SetRegion(D3DCOLOR color, const WCHAR* name) {
+    static const auto call = SystemGraphicsFunction<decltype(&D3DPERF_SetRegion)>("D3DPERF_SetRegion");
+    if (call) call(color, name);
+}
+
 extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
 #ifdef UNLIMITED_STRICT_BOOT12
     strict_boot12::Stop("forbidden Direct3DCreate9 request", 73);
@@ -2423,6 +2473,12 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdkVersion) {
     const bool padPrompts = UnlimitedPadPrompts::Install(executable, settingsPath);
     const bool rumble = UnlimitedRumble::Install(executable, settingsPath);
     aspectHookInstalled = InstallAspectCorrection();
+    const bool startupMode = aspectHookInstalled &&
+        RedirectCall(display_targets::presetCall, display_targets::preset,
+                     reinterpret_cast<std::uintptr_t>(&display_targets::ConfigureStartup));
+    if (LogFile log; log.file)
+        std::fprintf(log.file, "Display: startup mode guard=%u World360 surface sizing=%u\n",
+                     startupMode, unlimited_console::rendererBase != 0);
     const bool responsiveHud = aspectHookInstalled && InstallResponsiveRaceHud();
     const bool frontendServices = InstallResponsiveSongNotice(aspectHookInstalled);
     const bool responsiveSongNotice = aspectHookInstalled && frontendServices;

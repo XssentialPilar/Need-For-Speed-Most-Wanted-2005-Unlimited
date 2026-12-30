@@ -5,6 +5,7 @@
 #include <xinput.h>
 #include <cstdio>
 #include <cassert>
+#include <string>
 #include "../nfs_controller.hpp"
 #include "../third-party/split-screen/sdl_input.inc"
 #include "../third-party/split-screen/sdl_axes.inc"
@@ -46,13 +47,35 @@ static BOOL CALLBACK inspect(const DIDEVICEINSTANCEA* device,void* context) {
     }
     return DIENUM_CONTINUE;
 }
-int main(){
+static void check_mapper() {
+    const std::string mapper = "[Mapper]\r\n Type=UnlimitedPad\r\n\r\n"
+        "[CustomMapper:UnlimitedPad]\nTriggerRT = Axis(RotZ,Positive)\n"
+        "Template=XInputNative\n; Original trigger\nTriggerLT=Axis(Z, Positive)";
+    assert(MatchesUnlimitedMapper(mapper));
+    assert(MatchesUnlimitedMapper("\xef\xbb\xbf;" + std::string(500,'x') + "\n" + mapper));
+    assert(!MatchesUnlimitedMapper(mapper + "\nTriggerRT = Axis(Z, Positive)"));
+    assert(!MatchesUnlimitedMapper(mapper + "\nButtonA = Button(2)"));
+    assert(!MatchesUnlimitedMapper(mapper + "\n[Mapper]\nType.1=Other"));
+    assert(!MatchesUnlimitedMapper(mapper.substr(0,mapper.find("TriggerLT"))));
+    assert(!MatchesUnlimitedMapper(mapper + '\0'));
+    auto swapped = mapper;
+    swapped.replace(swapped.find("RotZ"),4,"Z");
+    assert(!MatchesUnlimitedMapper(swapped));
+}
+
+int main(int argc, char** argv){
+    check_mapper();
+    if (argc == 2 && !std::strcmp(argv[1], "--mapper-only")) {
+        std::puts("PASS equivalent INI formats, custom mappings and incomplete mappings");
+        return 0;
+    }
+    assert(!HasUnlimitedMapper());
     auto dll=LoadLibraryW(L"dinput8.dll");
     auto init=reinterpret_cast<decltype(&DirectInput8Create)>(GetProcAddress(dll,"DirectInput8Create"));
     IDirectInput8A* di=nullptr;
     assert(init && SUCCEEDED(init(GetModuleHandle(nullptr),0x800,IID_IDirectInput8A,(void**)&di,nullptr)));
     assert(SUCCEEDED(di->EnumDevices(DI8DEVCLASS_GAMECTRL,inspect,di,DIEDFL_ATTACHEDONLY)));
-    assert(UsesUnlimitedMapper());
+    assert(HasUnlimitedMapper());
     DIDEVICEINSTANCEA info{};
     std::memcpy(info.guidInstance.Data4,"XIDIVC",6);
     for(int i=0;i<4;i++){

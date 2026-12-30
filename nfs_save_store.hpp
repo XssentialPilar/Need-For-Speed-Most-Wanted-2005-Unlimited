@@ -136,8 +136,17 @@ inline bool ProfilePath(const char* input, fs::path& dest) {
 }
 
 inline fs::path Recovery(const fs::path& dest) {
-    return dest.parent_path().parent_path().parent_path() / L"Unlimited Save Recovery" /
-           L"profiles" / dest.filename();
+    auto dir = dest.parent_path().parent_path().parent_path() / L"Unlimited Save Recovery" /
+               L"profiles" / dest.filename();
+    // A valid game path can still overflow MAX_PATH when a conflict is
+    // staged under history\displaced\<64 hex digits>.mw.pending. Only the
+    // recovery store needs extended Win32 paths. Leave the game path alone.
+    constexpr size_t suffix = std::size(L"\\history\\displaced\\") - 1 + 64 + std::size(L".mw.pending") - 1;
+    if (!dir.is_absolute() || dir.native().size() + suffix < MAX_PATH) return dir;
+    const auto path = dir.lexically_normal().native();
+    if (path.compare(0, 4, L"\\\\?\\") == 0 || path.compare(0, 4, L"\\\\.\\") == 0) return dir;
+    if (path.compare(0, 2, L"\\\\") == 0) return fs::path(L"\\\\?\\UNC\\" + path.substr(2));
+    return fs::path(L"\\\\?\\" + path);
 }
 
 inline bool MakeDirectory(const fs::path& dir) {

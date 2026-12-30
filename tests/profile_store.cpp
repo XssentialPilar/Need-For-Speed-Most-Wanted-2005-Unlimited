@@ -84,6 +84,21 @@ int wmain(int argc, wchar_t** argv) {
         size_t active=0;
         for (const auto& slot:History(recovery/L"history")) if (slot.time) ++active;
         Require(active==1,"recreated profile inherited old history");
+        // Keep the primary within the game's path budget while the conflict
+        // file and its staging name exceed the legacy Win32 limit.
+        const auto padding=root.native().size()<145 ? 145-root.native().size() : 1;
+        const auto deep=root/std::wstring(padding,L'd')/L"NFS Most Wanted"/L"Driver"/L"Driver";
+        fs::create_directories(deep.parent_path());
+        Require(Commit(deep,original),"long-path profile");
+        Require(!Commit(deep,newer,{&newer,false,false}) && Contents(deep)==original,
+                "long-path edit conflict");
+        const auto copies=Recovery(deep)/L"history"/L"conflicts";
+        size_t saved=0;
+        for (const auto& entry:fs::directory_iterator(copies)) {
+            Require(Contents(entry.path())==newer,"long-path conflict data");
+            ++saved;
+        }
+        Require(saved==1,"missing long-path conflict copy");
         auto unknown=newer;std::fill(unknown.begin(),unknown.begin()+36,0x57);
         Require(AtomicWrite(profile,unknown),"stage unsupported format");
         Recover(profile);

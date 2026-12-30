@@ -867,12 +867,13 @@ static void InstallQuadHooks() {
 // (and HUD_Drag_Player3/4), loaded from player 1's package data and renamed after loading.
 // Each player loads a separate instance of the single-player FEng package.
 static void* g_hudPlayer = nullptr;          // LocalPlayer::SetHud in progress for this player
+static bool DragHudType(int type) { return type == 2 || type == 5 || type == 6; }
 static const char* QuadHudName(int k, int type) {
     static const char* n[4][2] = {
         {"HUD_Player1.fng", "HUD_Drag_Player1.fng"}, {"HUD_Player2.fng", "HUD_Drag_Player2.fng"},
         {"HUD_Player3.fng", "HUD_Drag_Player3.fng"}, {"HUD_Player4.fng", "HUD_Drag_Player4.fng"}
     };
-    return n[k][(type == 2 || type == 5 || type == 6) ? 1 : 0];
+    return n[k][DragHudType(type) ? 1 : 0];
 }
 static const char* __cdecl Hook_HudFengName(int type) {
     const char* name = ((const char* (*)(int))0x5694E0)(type);
@@ -899,7 +900,7 @@ static const char* QuadAlias(const char* name) {
 }
 // Single-player HUD types construct the matching instruments and minimap.
 static void* FASTCALL Hook_ConstructHud(void* hud, void*, int type, const char* name, void* player, int profile) {
-    if (QuadAlias(name) != name) type = type >= 5 ? 2 : 1;
+    if (QuadAlias(name) != name) type = DragHudType(type) ? 2 : 1;
     return ((void*(THISCALL*)(void*, int, const char*, void*, int))0x5A6600)(hud, type, name, player, profile);
 }
 static void FASTCALL Hook_LoadHudResources(void* loader, void*, int type, const char* name) {
@@ -943,6 +944,11 @@ static const SplitHudPackage* g_drawingHud = nullptr;
 static void CollectSplitHudObjects(SplitHudPackage& index, uint8_t* object, SplitHudPiece piece, unsigned depth) {
     if (!object || depth > 12 || index.objectCount == sizeof index.objects / sizeof index.objects[0]) return;
     if (At<int>(object, 0x18) != 5) {
+        // Named needles can be inside a cluster or separate siblings. Retain
+        // the more specific classification of any nested Speedbreaker pieces.
+        if (piece == SplitHudPiece::Gauge)
+            for (unsigned i = 0; i < index.objectCount; ++i)
+                if (index.objects[i].address == reinterpret_cast<uintptr_t>(object)) return;
         index.objects[index.objectCount++] = {reinterpret_cast<uintptr_t>(object), piece};
         return;
     }
@@ -972,6 +978,11 @@ static const SplitHudPackage* IndexSplitHudPackage(int slot, void* package) {
     };
     for (const auto& root : roots)
         CollectSplitHudObjects(index, findObject(package, root.hash), root.piece, 0);
+    if (slot < 4) { // Drag has a different instrument layout, including a left dial.
+        constexpr uint32_t gauges[] = {0x5164d4ea, 0x941fff09, 0xc5d551b7, 0xf0250dac, 0xedfb6d37};
+        for (auto hash : gauges)
+            CollectSplitHudObjects(index, findObject(package, hash), SplitHudPiece::Gauge, 0);
+    }
     std::sort(index.objects, index.objects + index.objectCount,
               [](const SplitHudObject& left, const SplitHudObject& right) { return left.address < right.address; });
     return &index;
@@ -1031,6 +1042,7 @@ static void* g_curPkg = nullptr;
 static void QuadFindHudPackages() {
     g_quadPkgN = 0;
     void* fe = *(void**)0x91CADC;
+    if (!fe) return;
     for (int i = 0; i < 8; i++) {
         void* p = ((void*(THISCALL*)(void*, const char*))0x516AF0)(fe, kHudPkgNames[i]);   // cFEng::FindPackage
         if (!p) continue;
@@ -1097,14 +1109,15 @@ static void FASTCALL Hook_BeginPkgRender(void* gi, void*, void* pkg) {
     }
     if (g_quadDiag && g_quadDiagLines++ < 200) Log("4P HUD diag: render package %p (HUD quarter %d)", pkg, g_hudQOn ? g_hudQ.player : -1);
     ((PkgRenderFn)0x5166A0)(gi, pkg);
-    if (g_quadRender && pkg) {   // an old HUD package left over from before a restart: not drawn
-        int hi = HudPkgIndex(At<const char*>((uint8_t*)pkg, 0xC));
-        if (hi >= 0 && (hi & 3) >= g_splitViews) {
+    const char* name = pkg ? At<const char*>((uint8_t*)pkg, 0xC) : nullptr;
+    const int hi = g_wasSplit ? HudPkgIndex(name) : -1;
+    if (hi >= 0) {   // also hide stale packages after a two-player restart
+        if ((hi & 3) >= g_splitViews) {
             At<uint8_t>((uint8_t*)gi, 4) = 0;
             g_hudQOn = false;
             return;
         }
-        if (hi >= 0 && g_hudCur[hi] && g_hudCur[hi] != pkg) {
+        if (g_hudCur[hi] && g_hudCur[hi] != pkg) {
             static void* logged[8]; static int nl = 0; bool was = false;
             for (int i = 0; i < nl; i++) if (logged[i] == pkg) was = true;
             if (!was) { logged[nl++ & 7] = pkg; if (nl > 8) nl = 8; Log("4P HUD: old package %p %s hidden (current %p)", pkg, kHudPkgNames[hi], g_hudCur[hi]); }
@@ -1114,13 +1127,12 @@ static void FASTCALL Hook_BeginPkgRender(void* gi, void*, void* pkg) {
     }
     // BeginPackageRendering asks the package manager whether the package is visible, by name; it
     // has no entry for HUD_Player3/4 (they use player 1's package data), so ask with that name
-    const char* name = pkg ? At<const char*>((uint8_t*)pkg, 0xC) : nullptr;
     if (g_hudQOn) {
-        if (const int slot = HudPkgIndex(name); slot >= 0)
-            g_drawingHud = IndexSplitHudPackage(slot, pkg);
+        if (hi >= 0) g_drawingHud = IndexSplitHudPackage(hi, pkg);
+        g_hudProjection.Prepare(static_cast<float>(g_texW), static_cast<float>(g_texH), PlayerPane(g_hudQ.player));
         g_splitHudPursuits = SplitRaceHasPursuits();
     }
-    const char* alias = QuadAlias(name);
+    const char* alias = g_wasSplit ? (hi < 0 ? name : hi < 4 ? "HUD_SingleRace.fng" : "HUD_Drag.fng") : QuadAlias(name);
     if (alias != name) {
         void* mgr = ((void*(*)())0x572070)();                                        // FEPackageManager::Get
         bool vis = mgr && ((bool(THISCALL*)(void*, const char*))0x591E30)(mgr, alias);  // GetVisibility
@@ -1131,45 +1143,6 @@ static void FASTCALL Hook_EndPkgRender(void* gi, void*, void* pkg) {
     ((PkgRenderFn)0x516710)(gi, pkg);
     g_curPkg = nullptr; g_hudQOn = false;
     g_drawingHud = nullptr;
-}
-// FEng always submits HUD coordinates in its 640 x 480 design space.
-static void XformHudPoly(float* p, float* save) {
-    const float width = static_cast<float>(g_texW);
-    const float height = static_cast<float>(g_texH);
-    if (!(width > 0 && height > 0)) {
-        for (int v = 0; v < 4; ++v) { save[v*2] = p[v*4]; save[v*2+1] = p[v*4+1]; }
-        return;
-    }
-    const auto pane = PlayerPane(g_hudQ.player);
-    const float w = width * pane.w, h = height * pane.h;
-    const float left = width * pane.x, top = height * pane.y;
-    const float hudScale = std::min(w / 640.0f, h / 480.0f) * .89f;
-    const bool racePanel = g_hudPiece == SplitHudPiece::RacePanel;
-    const float panelScale = std::clamp(1.0f + .14f * (w / h - 4.0f / 3.0f), .90f, 1.05f);
-    const float scale = racePanel ? hudScale * panelScale : hudScale;
-    const float aspect = width / height;
-    const float feX = std::min(1.0f, (4.0f/3.0f) / aspect);
-    const float feY = std::min(1.0f, aspect / (4.0f/3.0f));
-    if (g_hudAx < 0) {
-        const float x = (p[0] + p[4] + p[8] + p[12]) * .25f;
-        const float y = (p[1] + p[5] + p[9] + p[13]) * .25f;
-        g_hudAx = racePanel ? 2 : g_hudMapTile || x < 216 ? 0 : x > 424 ? 2 : 1;
-        g_hudAy = racePanel ? 0 : g_hudMapTile || y > 310 ? 2 : y < 170 ? 0 : 1;
-    }
-    // The FNG quads already carry their original 640x480 edge padding.
-    const float marginX = std::max(0.f, race_hud_layout::SideInset(w, h) - 20.f * scale);
-    const float topMargin = std::max(0.f, race_hud_layout::standingsTop * h -
-                                           race_hud_layout::authoredStandingsTop * scale);
-    const float bottom = std::max(0.f, race_hud_layout::BottomInset(h, g_hudAx == 2) - 20.f * scale);
-    const float originX = g_hudAx == 0 ? marginX : g_hudAx == 2 ? w - marginX - 640*scale : (w - 640*scale)*.5f;
-    const float originY = g_hudAy == 0 ? topMargin : g_hudAy == 2 ? h - bottom - 480*scale : (h - 480*scale)*.5f;
-    for (int v = 0; v < 4; ++v) {
-        auto& x = p[v*4];
-        auto& y = p[v*4+1];
-        save[v*2] = x; save[v*2+1] = y;
-        x = 320 + ((left + originX + x*scale) * 640 / width - 320) / feX;
-        y = 240 + ((top + originY + y*scale) * 480 / height - 240) / feY;
-    }
 }
 
 static int __cdecl RoundDialHudMode() {

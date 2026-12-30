@@ -20,7 +20,8 @@
 #include "../../nfs_settings.hpp"
 #include "../../nfs_discx.hpp"
 #include "../../nfs_pad_prompts.hpp"
-#include "../../nfs_race_hud_layout.hpp"
+#include "split_hud_layout.hpp"
+#include "split_map_tiles.hpp"
 
 #define THISCALL __attribute__((thiscall))
 #undef FASTCALL
@@ -710,7 +711,8 @@ static void FASTCALL Hook_QRAddOption(void* menu, void*, void* opt) {
 
 // ------------------------------------------------------------------ rendering
 static IDirect3DDevice9* Dev() { return (IDirect3DDevice9*)*G::ppD3DDevice; }
-static IDirect3DTexture9* g_tex[4] = {};
+#include "split_capture.inc"
+static SplitCapture g_captures[MAX_PLAYERS];
 static UINT g_texW = 0, g_texH = 0; static D3DFORMAT g_texFmt = D3DFMT_UNKNOWN;
 static IDirect3DStateBlock9* g_sb = nullptr;
 struct SplitWorldTarget {
@@ -743,17 +745,13 @@ static bool g_quadRender = false;
 static int g_splitViews = 2;
 static int g_localPlayerCount = 2;
 
-struct SplitPane { float x, y, w, h; };
+using SplitPane = split_hud::Pane;
 static SplitPane PlayerPane(int slot) {
-    if (g_splitViews == 3 && slot == 2) return {0, .5f, 1, .5f};
-    if (g_splitViews >= 3) return {(slot & 1) * .5f, (slot >> 1) * .5f, .5f, .5f};
-    if (cfg.layout == 1) return {slot * .5f, 0, .5f, 1};
-    return {0, slot * .5f, 1, .5f};
+    return split_hud::PlayerPane(slot, g_splitViews, cfg.layout);
 }
 static void QuadTick();
 static void QuadFindHudPackages();
 static void RestoreSplitCamera();
-static bool g_captured[4];
 static bool g_wasSplit = false;
 
 struct SplitPostTargets {
@@ -770,7 +768,7 @@ struct SplitPostTargets {
 };
 
 static SplitPostTargets g_postTargets[3];
-static bool g_splitHistoryActive = false;
+static SplitPostTargets* g_activePost = nullptr;
 
 static void SwapPostTargets(SplitPostTargets& post) {
     for (int i = 0; i < 2; ++i) {
@@ -810,28 +808,28 @@ static void BeginPlayerPostTargets(int slot) {
     }
     if (post.ready) {
         SwapPostTargets(post);
-        g_splitHistoryActive = true;
+        g_activePost = &post;
     }
 }
 
 static void EndPlayerPostTargets() {
-    if (!g_splitHistoryActive) return;
-    SwapPostTargets(g_postTargets[g_passSlot - 1]);
-    g_splitHistoryActive = false;
+    if (!g_activePost) return;
+    SwapPostTargets(*g_activePost);
+    g_activePost = nullptr;
 }
 
-static void ReleaseWorldTargets() {
+static void ReleaseSplitTargets() {
     EndPlayerPostTargets();
     for (auto& target : g_worldTargets) target.Release();
     for (auto& target : g_postTargets) target.Release();
+    for (auto& capture : g_captures) capture.Release();
+    if (g_sb) { g_sb->Release(); g_sb = nullptr; }
+    g_texW = g_texH = 0;
 }
 
 static void ReleaseResources() {
-    ReleaseWorldTargets();
+    ReleaseSplitTargets();
     g_soloWorldTarget.Release();
-    for (auto& t : g_tex) if (t) { t->Release(); t = nullptr; }
-    if (g_sb) { g_sb->Release(); g_sb = nullptr; }
-    g_texW = g_texH = 0;
 }
 
 typedef HRESULT (STDMETHODCALLTYPE *ResetFn)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
@@ -856,7 +854,9 @@ static void HookDevice() {
 }
 
 static bool Capture(int idx) {
-    g_captured[idx] = false;
+    auto& capture = g_captures[idx];
+    capture.attempted = true;
+    capture.captured = false;
     IDirect3DDevice9* d = Dev();
     IDirect3DSurface9* rt = nullptr;
     if (!d || FAILED(d->GetRenderTarget(0, &rt)) || !rt) return false;
@@ -866,24 +866,23 @@ static bool Capture(int idx) {
         return false;
     }
     if (desc.Width != g_texW || desc.Height != g_texH || desc.Format != g_texFmt) {
-        for (auto& t : g_tex) if (t) { t->Release(); t = nullptr; }
+        // A mid-frame resize invalidates all earlier players in this frame.
+        for (auto& target : g_captures) target.Release();
         g_texW = desc.Width; g_texH = desc.Height; g_texFmt = desc.Format;
         Log("Render target %ux%u fmt %d msaa %d", desc.Width, desc.Height, desc.Format, desc.MultiSampleType);
     }
-    if (!g_tex[idx]) {
-        HRESULT hr = d->CreateTexture(g_texW, g_texH, 1, D3DUSAGE_RENDERTARGET, g_texFmt, D3DPOOL_DEFAULT, &g_tex[idx], nullptr);
-        if (FAILED(hr)) { Log("CreateTexture failed %08X", hr); rt->Release(); return false; }
-    }
-    IDirect3DSurface9* s = nullptr;
-    if (FAILED(g_tex[idx]->GetSurfaceLevel(0, &s)) || !s) {
-        rt->Release();
-        return false;
-    }
-    HRESULT hr = d->StretchRect(rt, nullptr, s, nullptr, D3DTEXF_NONE);
-    s->Release(); rt->Release();
-    if (FAILED(hr)) { static int n; if (n++ < 5) Log("StretchRect capture failed %08X", hr); return false; }
-    g_captured[idx] = true;
-    return true;
+    const HRESULT hr = capture.Copy(d, rt, desc);
+    rt->Release();
+    if (FAILED(hr)) { static int n; if (n < 5) { ++n; Log("Split capture failed %08X", hr); } }
+    return capture.captured;
+}
+
+static void FinishIntermediatePass(int slot) {
+    // A failed copy must not be retried after Clear on a blank render target.
+    if (g_captures[slot].attempted) return;
+    Capture(slot);
+    if (auto* device = Dev())
+        device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
 }
 
 struct QuadV { float x, y, z, rhw, u, v; };
@@ -923,7 +922,7 @@ static void Compose() {
     IDirect3DDevice9* d = Dev();
     if (!d) return;
     const int views = g_splitViews;
-    for (int i = 0; i < views; ++i) if (!g_captured[i]) return;
+    for (int i = 0; i < views; ++i) if (!g_captures[i].captured) return;
     if (!g_sb) d->CreateStateBlock(D3DSBT_ALL, &g_sb);
     if (!g_sb || FAILED(g_sb->Capture())) return;
     float W = (float)g_texW, H = (float)g_texH;
@@ -935,7 +934,7 @@ static void Compose() {
         const float x0 = pane.x * W - .5f, x1 = (pane.x + pane.w) * W - .5f;
         const float y0 = pane.y * H - .5f, y1 = (pane.y + pane.h) * H - .5f;
         QuadV q[4] = { {x0,y0,0,1,0,0}, {x1,y0,0,1,1,0}, {x0,y1,0,1,0,1}, {x1,y1,0,1,1,1} };
-        d->SetTexture(0, g_tex[i]);
+        d->SetTexture(0, g_captures[i].image);
         d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(QuadV));
     }
     if (cfg.divider > 0) {
@@ -969,12 +968,15 @@ struct SplitHudPass { int player; };
 static SplitHudPass g_hudQ;
 static bool g_hudQOn = false;
 static bool g_hudMapTile = false;
-enum class SplitHudPiece { General, RacePanel, Speedbreaker, Pursuit };
+using SplitHudPiece = split_hud::Piece;
 static SplitHudPiece g_hudPiece = SplitHudPiece::General;
 static bool g_splitHudPursuits = false;
 static SplitHudPiece IdentifySplitHudPiece(void* object);
-static int g_hudAx = -1, g_hudAy = -1;
-static void XformHudPoly(float* p, float* save);
+static split_hud::Projection g_hudProjection{};
+static split_hud::Anchor g_hudAnchor;
+static void XformHudPoly(float* p, float* save) {
+    g_hudAnchor.Transform(g_hudProjection, g_hudPiece, g_hudMapTile, p, save);
+}
 static void RestoreHudPoly(float* p, const float* saved) {
     for (int i = 0; i < 4; ++i) {
         p[4*i] = saved[2*i];
@@ -1011,7 +1013,7 @@ static void FASTCALL Hook_GIRenderObject(void* gi, void*, void* object) {
     if (piece == SplitHudPiece::Speedbreaker || (piece == SplitHudPiece::Pursuit && !g_splitHudPursuits))
         return;
     g_hudPiece = piece;
-    g_hudAx = g_hudAy = -1;
+    g_hudAnchor = {};
     const auto hash = object && g_hudQOn ? At<uint32_t>(static_cast<uint8_t*>(object), 0x10) : 0;
     g_hudMapTile = hash - 0xF60166C2u < 4; // TRACK_MAP1 through TRACK_MAP4.
     o_GIRenderObject(gi, object);
@@ -1050,17 +1052,11 @@ static void FASTCALL Hook_UncompressMaps(void* manager, void*, short* list, int 
         for (auto& sectors : mapSectors) std::fill_n(sectors, 4, -1);
     }
     if (mapSlot >= 0) std::copy_n(list, 4, mapSectors[mapSlot]);
-    short keep[MAX_PLAYERS * 4]{};
-    int unique = 0;
-    const auto append = [&](const short* ids) {
-        for (int i = 0; i < 4; ++i) {
-            if (unique < MAX_PLAYERS * 4 && ids[i] >= 0 && std::find(keep, keep + unique, ids[i]) == keep + unique)
-                keep[unique++] = ids[i];
-        }
-    };
-    append(list);
-    for (const auto& sectors : mapSectors) append(sectors);
-    LoadSplitMapTiles(static_cast<uint8_t*>(manager), keep, unique);
+    split_map::Request keep;
+    keep.Append(list);
+    for (int i = 0; i < MAX_PLAYERS; ++i)
+        if (i != mapSlot) keep.Append(mapSectors[i]);
+    LoadSplitMapTiles(static_cast<uint8_t*>(manager), keep);
 }
 
 static void* FASTCALL Hook_MinimapDelete(void* map, void*, unsigned flags) {
@@ -1091,10 +1087,9 @@ static void LogMemory(const char* tag) {
 }
 static void FASTCALL Hook_FERender(void* fe, void*) {
     if (g_pass == 1) {                              // hide FE in P1 pass, keep the 3D image
-        Capture(g_passSlot);
         // the game normally clears the back buffer after Present; do it here so player 2's
         // frame doesn't get blended with player 1's image
-        Dev()->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
+        FinishIntermediatePass(g_passSlot);
         return;
     }
     bool split = g_pass == 2;
@@ -1518,7 +1513,7 @@ static void Hook_DisplayFrameInner() {
     if (split != g_wasSplit) {
         Log("Split rendering %s (userMode=%d flow=%d viewMode=%d)", split ? "ON" : "OFF", *G::pSimUserMode, *G::pGameFlowState, *G::pCurrentViewMode);
         g_wasSplit = split;
-        if (!split) ReleaseWorldTargets();
+        if (!split) ReleaseSplitTargets();
     }
     if (!split) {
         g_pass = 0;
@@ -1536,9 +1531,13 @@ static void Hook_DisplayFrameInner() {
     bool quad = QuadViewsReady();
     const int views = quad ? g_localPlayerCount : 2;
     if (views != g_splitViews) Log("Split rendering uses %d views", views);
+    for (int i = views; i < g_splitViews; ++i) {
+        g_captures[i].Release();
+        g_postTargets[i - 1].Release();
+    }
     g_quadRender = quad;
     g_splitViews = views;
-    for (auto& c : g_captured) c = false;
+    for (auto& capture : g_captures) capture.BeginFrame();
     // ---- player 1
     RecalcView1(0);
     RefreshEnvMapForView1();
@@ -1546,7 +1545,7 @@ static void Hook_DisplayFrameInner() {
     RenderScaledWorld(true);
     G::PostDisplayFX();
     G::DisplayComposite(0);
-    if (!g_captured[0]) { Capture(0); Dev()->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0); }
+    FinishIntermediatePass(0);
 
     // ---- players 2 and 3 of four: complete passes like player 1's
     if (quad) {
@@ -1562,7 +1561,7 @@ static void Hook_DisplayFrameInner() {
             RenderScaledWorld(true);
             G::PostDisplayFX();
             G::DisplayComposite(0);
-            if (!g_captured[k]) { Capture(k); Dev()->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0); }
+            FinishIntermediatePass(k);
             EndPlayerPostTargets();
             SwapPlayerViews(kQuadView[k]);
         }

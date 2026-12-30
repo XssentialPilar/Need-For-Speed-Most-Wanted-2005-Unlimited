@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unlimited 1.1.1 · Revisión del instalador</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1215;color:#f4efdf;font:15px/1.5 'Segoe UI',sans-serif}
+main{margin:4vh auto;width:min(1170px,93vw)}header,nav,footer,.choices{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header{justify-content:space-between;border-bottom:1px solid #394649;padding:16px 0 22px}h1{font:italic 30px/1 Impact,'Arial Narrow',sans-serif;letter-spacing:.03em;margin:0}h1 b{color:#ffc45c}h1 small{font:13px Consolas,monospace;letter-spacing:.1em;display:block;color:#b6c5c2;margin-bottom:8px}
+label{display:grid;gap:5px;font-size:13px;color:#becdca}button,select,a{font:inherit;color:inherit;background:#182227;border:1px solid #405158;border-radius:4px;padding:7px 12px;cursor:pointer;text-decoration:none}
+button:hover,select:hover,a:hover{border-color:#ffbf52}button[aria-pressed=true]{color:#ffc45c;border-color:#ffc45c;background:#28231a}
+:focus-visible{outline:3px solid #8adbeb;outline-offset:3px}.gallery{display:grid;grid-template-columns:215px 1fr;gap:24px;margin:24px 0}nav{flex-direction:column;align-items:stretch;gap:5px}
+nav button{text-align:left;background:transparent;border-color:transparent}nav b{display:inline-block;font:13px Consolas,monospace;color:#8ca4a8;margin-right:12px}
+nav button:nth-child(7){margin-top:15px}figure{min-width:0;margin:0;display:grid;place-items:center;background:#05090a;padding:1vw}
+img{max-width:100%;max-height:70vh;display:block}footer{justify-content:space-between;border-top:1px solid #394649;padding:14px 0}
+p{color:#afbfbd;font-size:13px;max-width:75ch}#position{font:14px Consolas,monospace;color:#ffc45c}
+@media(max-width:740px){.gallery{display:block}nav{display:flex;flex-direction:row;margin-bottom:12px}nav button:nth-child(7){margin:0}nav button{font-size:13px;padding:4px 7px}nav b{display:none}}
+</style>
+<main>
+<header><h1><small>STANDARD EDITION / 1.1.1</small>MOST WANTED <b>UNLIMITED</b></h1>
+<div class="choices"><label>Idioma<select id="language">
+<option value="es">Español</option><option value="en">English</option><option value="fr">Français</option>
+<option value="de">Deutsch</option><option value="it">Italiano</option><option value="nl">Nederlands</option>
+<option value="pt">Português</option><option value="pl">Polski</option><option value="ru">Русский</option>
+<option value="ja">日本語</option><option value="sv">Svenska</option><option value="da">Dansk</option>
+</select></label><label>Presentación<select id="mode"><option value="standard">Estándar</option>
+<option value="large">Letra ampliada · 12 pt</option><option value="system">Estilo de Windows</option></select></label></div></header>
+<div class="gallery"><nav aria-label="Pantallas del asistente"></nav>
+<figure><img id="capture" src="standard/es-01-welcome.png" alt="Bienvenida"></figure></div>
+<footer><div class="choices"><button id="previous">← Anterior</button><span aria-live="polite" id="position"></span><button id="next">Siguiente →</button></div>
+<a id="original" href="standard/es-01-welcome.png" target="_blank" rel="noopener">Ver a tamaño real ↗</a></footer>
+<p>Capturas de prueba del asistente en 12 idiomas. Las rutas, el espacio y el avance pertenecen a una instalación simulada. Usa las flechas para recorrer las seis pantallas y tres avisos.</p>
+</main>
+<script>
+const pages=['01-welcome','02-directory','03-tasks','04-ready','05-installing','06-finished','state-missing','state-preserved','state-error']
+const labels=['Bienvenida','Carpeta del juego','Opciones','Resumen','Instalación','Finalización','Datos ausentes','Archivo conservado','Instalación incompleta']
+const el=id=>document.getElementById(id)
+let i=0
+const tabs=labels.map((label,n)=>{
+  const button=document.createElement('button')
+  button.innerHTML='<b>'+String(n+1).padStart(2,'0')+'</b>'+label
+  button.onclick=()=>show(n)
+  document.querySelector('nav').appendChild(button)
+  return button
+})
+function show(page){
+  i=(page+pages.length)%pages.length
+  const url=el('mode').value+'/'+el('language').value+'-'+pages[i]+'.png'
+  el('capture').src=url
+  el('capture').alt=labels[i]
+  el('position').textContent=(i+1)+' / '+pages.length
+  el('original').href=url
+  tabs.forEach((tab,n)=>tab.setAttribute('aria-pressed',n===i?'true':'false'))
+}
+el('language').onchange=el('mode').onchange=()=>show(i)
+el('previous').onclick=()=>show(i-1)
+el('next').onclick=()=>show(i+1)
+document.addEventListener('keydown',event=>{
+ if(event.target.tagName==='SELECT')return
+ if(event.key==='ArrowLeft')show(i-1)
+ if(event.key==='ArrowRight')show(i+1)
+})
+show(0)
+</script></html>

@@ -21,21 +21,21 @@ static const WORD kPadButtonMask[PI_DRIGHT + 1] = {
     XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB,
     XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT };
 
-struct BindAction { const char* name; const char* id; int channel; int defPad; int defKey[4]; bool steer; };
+struct BindAction { const char* name; const char* id; int channel; int defPad; int defKey[4]; };
 static const BindAction kActions[] = {
     // name               id              ch  pad        P1 key        P2 key    P3 key   P4 key (numpad)
-    { "Accelerate",      "Gas",          0,  PI_RT,    { VK_UP,      'W',      'I',     VK_NUMPAD8 },  false },
-    { "Brake / Reverse", "Brake",        1,  PI_LT,    { VK_DOWN,    'S',      'K',     VK_NUMPAD5 },  false },
-    { "Steer Left",      "SteerLeft",    2,  PI_LSL,   { VK_LEFT,    'A',      'J',     VK_NUMPAD4 },  true  },
-    { "Steer Right",     "SteerRight",   3,  PI_LSR,   { VK_RIGHT,   'D',      'L',     VK_NUMPAD6 },  true  },
-    { "Handbrake",       "Handbrake",    4,  PI_A,     { VK_SPACE,   'F',      'H',     VK_NUMPAD0 },  false },
-    { "Nitrous",         "Nitrous",      6,  PI_B,     { VK_LMENU,   'Q',      'U',     VK_NUMPAD7 },  false },
-    { "Shift Up",        "ShiftUp",      8,  PI_RB,    { VK_LSHIFT,  'X',      'P',     VK_ADD },      false },
-    { "Shift Down",      "ShiftDown",    7,  PI_LB,    { VK_LCONTROL,'Z',      'Y',     VK_SUBTRACT }, false },
-    { "Change Camera",   "Camera",       15, PI_Y,     { 'C',        'V',      'N',     VK_DIVIDE },   false },
-    { "Look Back",       "LookBack",     16, PI_RS,    { 'T',        VK_TAB,   'M',     VK_MULTIPLY }, false },
-    { "Reset Car",       "Reset",        9,  PI_BACK,  { 'R',        'G',      'B',     VK_DECIMAL },  false },
-    { "Pause",           "Pause",        18, PI_START, { VK_ESCAPE,  0,        0,       0 },           false },
+    { "Accelerate",      "Gas",          0,  PI_RT,    { VK_UP,      'W',      'I',     VK_NUMPAD8 } },
+    { "Brake / Reverse", "Brake",        1,  PI_LT,    { VK_DOWN,    'S',      'K',     VK_NUMPAD5 } },
+    { "Steer Left",      "SteerLeft",    2,  PI_LSL,   { VK_LEFT,    'A',      'J',     VK_NUMPAD4 } },
+    { "Steer Right",     "SteerRight",   3,  PI_LSR,   { VK_RIGHT,   'D',      'L',     VK_NUMPAD6 } },
+    { "Handbrake",       "Handbrake",    4,  PI_A,     { VK_SPACE,   'F',      'H',     VK_NUMPAD0 } },
+    { "Nitrous",         "Nitrous",      6,  PI_B,     { VK_LMENU,   'Q',      'U',     VK_NUMPAD7 } },
+    { "Shift Up",        "ShiftUp",      8,  PI_RB,    { VK_LSHIFT,  'X',      'P',     VK_ADD } },
+    { "Shift Down",      "ShiftDown",    7,  PI_LB,    { VK_LCONTROL,'Z',      'Y',     VK_SUBTRACT } },
+    { "Change Camera",   "Camera",       15, PI_Y,     { 'C',        'V',      'N',     VK_DIVIDE } },
+    { "Look Back",       "LookBack",     16, PI_RS,    { 'T',        VK_TAB,   'M',     VK_MULTIPLY } },
+    { "Reset Car",       "Reset",        9,  PI_BACK,  { 'R',        'G',      'B',     VK_DECIMAL } },
+    { "Pause",           "Pause",        18, PI_START, { VK_ESCAPE,  0,        0,       0 } },
 };
 static const int NUM_BIND = sizeof(kActions) / sizeof(kActions[0]);
 static const int MAX_PLAYERS = 4;
@@ -150,41 +150,31 @@ static void SaveBindings() {
 }
 
 static bool g_inputBlocked = false;     // set while one of our menus is open
-static float g_kbSteer[MAX_PLAYERS][2];   // smoothed keyboard steering per player (left, right)
-static DWORD g_lastPollTick[MAX_PLAYERS];
 static int g_lastPadState[MAX_PLAYERS] = { -1, -1, -1, -1 };
+
+// Deliver digital actions on the current poll. The game handles the car's
+// steering response. A second time-based ramp here delays taps and reversals.
+static void ReadKeyboardActions(int pl, float* channels) {
+    for (int i = 0; i < NUM_BIND; ++i)
+        channels[kActions[i].channel] = KeyDown(g_keyBind[pl][i]) ? 1.f : 0.f;
+    if (channels[2] && channels[3]) channels[2] = channels[3] = 0.f;
+    if (pl == 0) channels[23] = KeyDown(VK_RETURN) ? 1.f : 0.f; // skip the shared intro
+}
 
 static void FASTCALL Dev_Poll(P2Device* self, void*) {
     int pl = self->player;
     memcpy(self->prev, self->cur, sizeof(float) * G::NUM_GAME_ACTIONS);
     memset(self->cur, 0, sizeof(float) * G::NUM_GAME_ACTIONS);
-    DWORD now = GetTickCount();
-    float dt = g_lastPollTick[pl] ? (now - g_lastPollTick[pl]) / 1000.f : 0.016f;
-    if (dt > 0.1f) dt = 0.1f;
-    g_lastPollTick[pl] = now;
-    if (g_inputBlocked || !SplitRaceSetup()) return;
+    if (g_inputBlocked || !SplitRaceSetup() || !GameHasFocus()) return;
     float* c = self->cur;
     int dev = g_dev[pl];
     auto mx = [](float a, float b) { return a > b ? a : b; };
 
-    if (dev < 0) {                                        // keyboard
-        if (!GameHasFocus()) { g_kbSteer[pl][0] = g_kbSteer[pl][1] = 0; return; }
-        for (int i = 0; i < NUM_BIND; i++) {
-            float v = KeyDown(g_keyBind[pl][i]) ? 1.f : 0.f;
-            if (kActions[i].steer) {            // ramp keyboard steering so it isn't twitchy
-                float& s = g_kbSteer[pl][kActions[i].channel - 2];
-                float rate = v > s ? 5.f : 8.f;
-                s += (v - s) * (rate * dt > 1.f ? 1.f : rate * dt);
-                if (v == 0 && s < 0.02f) s = 0;
-                v = s;
-            }
-            c[kActions[i].channel] = mx(c[kActions[i].channel], v);
-        }
-        if (pl == 0) c[23] = KeyDown(VK_RETURN) ? 1.f : 0.f; // skip the shared intro
+    if (dev < 0) {
+        ReadKeyboardActions(pl, c);
         return;
     }
 
-    if (!GameHasFocus()) return;
     XINPUT_STATE st{};
     pad_precision::Raw raw{};
     DWORD r = ReadGamepad(dev, &st, nullptr, &raw);
