@@ -171,11 +171,13 @@
         rect(0,0,W,H,'808080');grit.applyAddNoise(21,NoiseDistribution.GAUSSIAN,true);
         grit.blendMode=BlendMode.SOFTLIGHT;grit.opacity=21;
     }
+    // M3 GTR grille, sampled from the left, middle and right bars.
+    var grilleInk = ['EAF1F0', '14A0C0', 'E06335'];
     function stripes(x,y,size) {
         layer('Marcas de parrilla');
         for(var i=0;i<3;i++){
             var X=x+i*size*0.61;
-            poly([[X,y+size],[X+size*.42,y],[X+size*.84,y],[X+size*.42,y+size]],amber);
+            poly([[X,y+size],[X+size*.42,y],[X+size*.84,y],[X+size*.42,y+size]],grilleInk[i]);
         }
     }
     function marks() {
@@ -191,10 +193,10 @@
         var shade=grad('Cromo impreso',300,405,300,307,'799599',54);shade.grouped=true;
         textLayer('Edición','UNLIMITED','Impact',142,62,415,560,amber,true,6);
         var tint=grad('Óxido  /  degradado de tinta',295,522,256,401,'D95B22',85);tint.grouped=true;
-        layer('Corte de velocidad  /  oro');
+        layer('Corte de velocidad  /  M3 GTR');
         for (var i=0;i<3;i++) {
             var x=617+24*i;
-            poly([[x,526],[x+24,416],[x+39,416],[x+15,526]],['E28B3B','BF572D','814027'][i]);
+            poly([[x,526],[x+24,416],[x+39,416],[x+15,526]],grilleInk[i]);
         }
         // The noise stays inside the type. No texture was sourced externally.
         var type=d.artLayers.getByName('Edición'); d.activeLayer=type;

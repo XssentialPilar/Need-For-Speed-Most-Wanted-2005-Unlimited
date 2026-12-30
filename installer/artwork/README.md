@@ -1,12 +1,14 @@
-# Standard Edition artwork
+# Unlimited artwork
 
-The local Photoshop master is `dist/press-v1.1.1/rockport.psd`. Open **Window → Layer Comps** to switch between the 20 views. The repository and Setup use exported images. The master stays local and is excluded from the installer.
+The local Photoshop master is `dist/press-v1.1.1/rockport.psd`. Open **Window → Layer Comps** to switch between the 22 views. The repository and Setup use exported images. The master stays local and is excluded from the installer.
 
 | Page | Layer comp | Inno input | Layers | Masks |
 | --- | --- | --- | ---: | ---: |
 | Welcome | 18 · Bienvenida | [garage.png](garage.png) | 32 | 4 |
 | Directory, options, review and progress | 19 · Taller y progreso | [workshop.png](workshop.png) | 23 | 3 |
 | Result | 20 · Parrilla final | [grid.png](grid.png) | 21 | 2 |
+
+The three slashes use the colours sampled from the M3 GTR grille, from left to right — cool white `#EAF1F0`, turquoise `#14A0C0` and orange-red `#E06335`. The welcome screen repeats them beside the Unlimited lettering. The progress meter and other amber details keep their own palette.
 
 ## Editing in Photoshop
 
@@ -32,14 +34,14 @@ The three installer backgrounds were prepared in Photoshop 2027 with Camera Raw 
 
 The [GitHub gallery](../../docs/images/v1.1.1/README.md) uses the sRGB JPEG exports and two installer previews in `docs/images/v1.1.1`. The source material is embedded in the same Photoshop document.
 
-- **01 · Rockport** is the 1600 × 684 repository cover. The group **01b · Distrito industrial** contains the supplied 1000 × 1500 artwork as an embedded smart object. The M3, factory and pavement use separate masks. The wider 2048 × 1152 view carries the scene to both edges of the canvas. Both sources keep their original proportions. The Camera Raw grade, downtown exposure, overpass reflection and local colour adjustments can be edited separately. The HD `MW_LOGO` texture from `GLOBAL/GLOBALA.BUN` is preserved alongside its white ink treatment. The Unlimited signature has separate ink and wear layers. The edition and version remain live text.
-- **02 · Versión 1.1.1** combines the traffic and escape frames. Open the embedded object and use **Window → Layer Comps** inside it to compare the original ink with **Cal y asfalto**, **Acero frío** and **Ocre de señal**. The release uses **Cal y asfalto**.
+- **01 · Portada** and **21 · Unlimited Manager** are the 1600 × 684 covers for [1.1.1](../../docs/images/v1.1.1/rockport.jpg) and [1.1.2](../../docs/images/v1.1.2/rockport.jpg). Both use the same embedded 3840 × 5383 original, `need-for-speed-most-wanted-2005-key-art.jpg`. The M3, factory, clouds and pavement use separate masks. The wider 2048 × 1152 view carries the scene to both edges of the canvas. Both sources keep their original proportions. The Camera Raw grade, downtown exposure, overpass reflection and local colour adjustments can be edited separately. The HD `MW_LOGO` texture from `GLOBAL/GLOBALA.BUN` is preserved alongside its white ink treatment. The Unlimited signature has separate ink and wear layers. The edition and version remain live text.
+- **02 · Versión 1.1.1** combines the traffic and escape frames. Open the embedded object and use **Window → Layer Comps** inside it to compare the original ink with **Cal y asfalto**, **Acero frío** and **Ocre de señal**. The release uses **Cal y asfalto**. For the [1.1.2 update](../../docs/images/v1.1.2/dispatch.jpg), select **22 · Actualización** and export the full master canvas to retain the Manager lettering.
 - **03 · Garaje** preserves the earlier garage study with its individual layers.
 - **04–10** hold the additional banners and composites. **11–17** hold the seven full-resolution frames. Inside each of the seven frames, switch between **01 · Fotografía** for the clean grade and **02 · Unlimited 1.1.1** for the release notes. Each caption has a separate group with editable type, outlines and wear. Open the embedded objects to export at their original dimensions.
 
 ### Source studies
 
-The staging script reconstructs the initial studies, including the garage version of the masthead. The final cover and the 20 layer comps were assembled directly in Photoshop. Keep the master outside the staging folders.
+The staging script reconstructs the initial studies, including the garage version of the masthead. The final covers and the 22 layer comps were assembled directly in Photoshop. Keep the master outside the staging folders.
 
 Work with copies of the three inputs above, [the garage contact sheet](../../docs/images/xbox360-garages.jpg) and these seven 1920 × 1200 PNGs. Use the staged names in the second column. The source filenames share the prefix `speed_2026_12_30_06_59_`.
 
@@ -62,4 +64,4 @@ var PAGES = [
 ];
 ```
 
-Run the script in Photoshop with Camera Raw installed. Check the result string and inspect the 850-pixel proofs in the staging directory. Compare the full-size exports before replacing the documentation images. The installation screenshots come from [the hidden wizard tests](../../docs/compatibility-tests.md#installer-interface-checks).
+Run the script in Photoshop with Camera Raw installed. Check the result string and inspect the 850-pixel proofs in the staging directory. Compare the full-size exports before replacing the documentation images. The installer previews use captures from [the hidden wizard tests](../../docs/compatibility-tests.md#installer-interface-checks) with the updated grille colours.

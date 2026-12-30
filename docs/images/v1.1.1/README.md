@@ -33,7 +33,7 @@ Follow a black Lancer from the downtown cranes to a police pursuit. Each stop pa
 
 [![Standard Edition installer showing the progress meter](setup.png)](setup.png)
 
-The 50-segment bar follows the transfer. Setup holds the last percentage point until its final checks pass. [See the Spanish installer](setup-es.png).
+The 50-segment bar follows the transfer. Setup holds the last percentage point until its final checks pass. [See the Spanish preview](setup-es.png). Both previews show the updated M3 grille colours. The published installer retains the original gold stripes.
 
 ## The covers
 
