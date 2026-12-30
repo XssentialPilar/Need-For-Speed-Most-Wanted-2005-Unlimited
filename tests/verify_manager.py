@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -174,31 +175,49 @@ def detection(args):
         print('PASS no archive, Pure alone, Xtreme alone', flush=True)
 
 
-def verify_core(args, previous):
-    exe = args.output.parent / 'updates/Unlimited Core Update 1.1.2.exe'
-    for index, original in enumerate([*previous, None]):
-        with tempfile.TemporaryDirectory(dir=args.work) as tmp:
-            game = fixture(Path(tmp), args.stock)
-            dll = game / 'd3d9.dll'
-            if original:
-                copy(original, dll)
-            else:
-                dll.write_bytes(b'third party')
-            before = digest(dll)
-            ini = game / 'NFSMW-Unlimited.ini'
-            ini.write_bytes(b'[Audio]\nX360Music=0')
-            install(exe, game, args.work / f'core-{index}.log', fail=not original)
-            if original:
-                assert digest(dll) == digest(args.work / 'd3d9.dll')
-                assert digest(game / ('d3d9.'+before[:12]+'.bak')) == before
-                install(exe, game, args.work / f'repeat-{index}.log')
-                assert len(list(game.glob('*.bak'))) == 1
-            else:
-                assert digest(dll) == before
-            assert digest(game/'speed.exe') == digest(args.stock/'speed.exe')
-            assert ini.read_bytes() == b'[Audio]\nX360Music=0'
-            assert not (game/'UnlimitedCommunity').exists()
-    print('PASS supported cores, backup, idempotence and unknown DLL', flush=True)
+def check_guides():
+    """The guide bundle and release manifest must agree on one installer."""
+    docs = HUD.parents[1] / 'docs'
+    guides = docs / 'installation'
+    manager = EXE.replace(' ', '-')
+    entries = (docs / 'checksums/v1.1.2.txt').read_text(encoding='ascii').splitlines()
+    assert [line.split('  ')[1] for line in entries] == [manager, 'Unlimited-Installation-Guides-1.1.2.zip']
+    shortcuts = {'DOWNLOAD.url': manager, 'SHA256-GITHUB.url': 'SHA256SUMS.txt'}
+    assert {p.name for p in guides.glob('*.url')} == set(shortcuts)
+    for name, target in shortcuts.items():
+        url = (guides / name).read_text(encoding='ascii').strip().splitlines()[-1]
+        assert url.endswith('/releases/download/v1.1.2/' + target), name
+    languages = sorted(guides.glob('README.??.txt'))
+    assert len(languages) == 12
+    for path in [guides / 'README.md', *languages]:
+        text = path.read_text(encoding='utf-8-sig')
+        assert set(re.findall(r'[\w.-]+\.url\b', text, re.I)) == set(shortcuts), path
+        executables = set(re.findall(r'[\w.-]+\.exe\b', text, re.I))
+        assert manager in executables and executables <= {manager, 'speed.exe'}, path
+
+
+def repair(args):
+    """An up-to-date runtime alone must not suppress the rest of the install."""
+    with tempfile.TemporaryDirectory(dir=args.work) as tmp:
+        game = fixture(Path(tmp), args.stock)
+        runtime = game / 'd3d9.dll'
+        copy(args.work / 'd3d9.dll', runtime)
+        settings = game / 'NFSMW-Unlimited.ini'
+        settings.write_bytes(b'[Audio]\r\nX360Music=0\r\n')
+        original = {p: digest(p) for p in (settings, runtime)}
+        essentials = (
+            'dinput8.dll', 'Xidi.32.dll', 'SDL3.dll', 'GLOBAL/MWU_PadPrompts.tpk',
+            'GLOBAL/UnlimitedXboxTextures.bin', 'UnlimitedCommunity/Discx/UnlimitedDiscx.dll',
+            'UnlimitedCommunity/MaterialOcclusion.bin', 'UnlimitedCommunity/SolarOccluders.bin',
+            'UnlimitedCommunity/SolarOccluders360.bin',
+        )
+        text = install(args.output / EXE, game, args.work / 'repair.log')
+        assert 'Verified resource package:' not in text
+        assert all(digest(p) == expected for p, expected in original.items())
+        for name in essentials:
+            assert (game / name).stat().st_size > 0, name
+        assert not any((game / path).exists() for path in HEAVY)
+        print('PASS Manager restored missing essentials and preserved settings', flush=True)
 
 
 if __name__ == '__main__':
@@ -207,15 +226,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     for arg in ('output','work','stock','hud'):
         parser.add_argument(arg,type=lambda value: Path(value).resolve(strict=True))
-    parser.add_argument('--run',nargs='+',choices=['controls','pure','xtreme','detection'],default=[])
-    parser.add_argument('--previous', nargs='+', type=Path, help='Official previous d3d9.dll files for the Core Update test')
+    parser.add_argument('--run',nargs='+',choices=['controls','pure','xtreme','detection','repair'],default=[])
     args = parser.parse_args()
-    if args.previous:
-        verify_core(args, args.previous)
+    check_guides()
     data = {k:inventory(k,args.output,args.work) for k in NAMES}
     assert data['pure'].items() < data['xtreme'].items()
     for key in args.run:
-        if key == 'detection':
+        if key == 'repair':
+            repair(args)
+        elif key == 'detection':
             detection(args)
         elif key == 'controls':
             controls(args)

@@ -11,7 +11,7 @@ The installation checks used disposable Windows PC 1.3 directories. The resource
 | Manager selection | Essentials remained the default with no ZIP, either ZIP and both ZIPs present. Conflicting and incomplete inputs were rejected. |
 | Resource catalogs | Verified 748 Pure and 819 Xtreme paths. The 748 shared paths have the same content. Each includes the complete 295-file HUD group. |
 | Installation and backups | Tested both profiles on disposable copies. The final Pure run includes the HD interface. Xtreme was installed before the Pure-only HUD change and its catalog was checked again afterward. |
-| Core Update | Recognized official 1.1.0 and 1.1.1 DLLs, backed up the original, handled a repeat update and rejected an unrelated DLL. |
+| Updates and repairs | Ran the published Manager without ZIPs on fixtures with 1.1.0, 1.1.1 and 1.1.2 runtimes. It backed up the older DLLs, restored missing controller, DISCX, lighting and texture files, and preserved the existing INI and a file in the music folder. |
 | Localization | Checked 43 custom entries in each of 12 languages and 3,514 Inno Setup language entries. |
 | Digital steering | Simulated shared keyboard input for two, three and four players, including taps, release, reversal, opposite keys, remapping, menus and focus changes. |
 | Analog controls | Four simulated pads passed axis, trigger and disconnection checks. |

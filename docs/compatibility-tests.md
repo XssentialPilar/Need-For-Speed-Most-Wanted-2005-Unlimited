@@ -4,7 +4,7 @@ Use disposable game directories on Windows. Keep all reference inputs separate f
 
 ## Unlimited Manager 1.1.2
 
-Follow the [build and test commands](../installer/manager/README.md) and the [verification record](verification-1.1.2.md). Use the game and HUD sources specified there. Run both full package checks on separate clean fixtures. Supply previous official DLLs to cover Core Update, including rejection of an unrelated DLL.
+Follow the [build and test commands](../installer/manager/README.md) and the [verification record](verification-1.1.2.md). Use the game and HUD sources specified there. Run both full package checks on separate clean fixtures. Run the repair check with the current runtime already present. Confirm that the Manager restores missing controller, sound and graphics files and preserves the existing INI.
 
 ## Standard Edition 1.1.1
 

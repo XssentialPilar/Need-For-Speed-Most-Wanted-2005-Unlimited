@@ -8,8 +8,7 @@ param(
     [string]$Work = (Join-Path $PSScriptRoot '../../dist/manager-work'),
     [string]$Compiler = (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'),
     [string]$LegacyUcrt = (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Redist/10.0.19041.0/ucrt/DLLs/x86'),
-    [switch]$ReuseResources,
-    [switch]$CoreOnly
+    [switch]$ReuseResources
 )
 $ErrorActionPreference = 'Stop'
 $installer = Split-Path $PSScriptRoot
@@ -22,13 +21,6 @@ $Output = (Resolve-Path -LiteralPath $Output).Path
 Copy-Item -LiteralPath $Runtime -Destination "$stage/d3d9.dll" -Force
 & i686-w64-mingw32-clang.exe -std=c17 -O2 -Wall -Wextra -Werror -nostdlib -shared -fno-stack-protector '-Wl,--entry,_DllMain@12' "$installer/native/setup_private.c" "$installer/native/setup_private.def" -lkernel32 -lbcrypt -lgdi32 -o "$stage/unlimited-setup-private.dll"
 if ($LASTEXITCODE) { throw 'Setup helper build failed.' }
-if ($CoreOnly) {
-    $updates = Join-Path (Split-Path $Output) 'updates'
-    [void][IO.Directory]::CreateDirectory($updates)
-    & $Compiler /Q "/DBuildPayload=$stage" "/O$updates" "$PSScriptRoot/Core.iss"
-    if ($LASTEXITCODE) { throw 'Core update compilation failed.' }
-    return
-}
 if (!$ReuseResources) {
     if (!$Full -or !$Stock -or !$Reference -or !$TrackDelta) { throw 'Supply Full, stock PC and clean reference folders and the track delta.' }
     foreach ($file in @('Discx','AmbientOcclusion','RoadSurfaces.bin','MaterialOcclusion.bin','SolarOccluders.bin','SolarOccluders360.bin')) {

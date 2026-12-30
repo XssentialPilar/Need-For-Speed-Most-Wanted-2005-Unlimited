@@ -26,7 +26,7 @@ Use `-SolarOccluderDirectory <prepared-directory>` to include the depth geometry
 
 ## Unlimited Manager 1.1.2
 
-Use the [Manager build script and input inventory](../installer/manager/README.md) with the production runtime. The first build stages the essentials and creates both unversioned ZIPs. Use `-ReuseResources` to rebuild the Manager against the existing catalogs. For a runtime-only fix, `-CoreOnly` produces the small updater. Run the [Manager checks](compatibility-tests.md#unlimited-manager-112) before distribution.
+Use the [Manager build script and input inventory](../installer/manager/README.md) with the production runtime. The first build stages the essentials and creates both unversioned ZIPs. Use `-ReuseResources` to rebuild the Manager against the existing catalogs. Distribute the Manager for updates and repairs as well as new installations. Run the [Manager checks](compatibility-tests.md#unlimited-manager-112) before distribution.
 
 ## Complete local installer with optional assets
 

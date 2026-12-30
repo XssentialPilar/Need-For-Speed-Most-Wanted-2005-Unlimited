@@ -1,22 +1,16 @@
 ﻿Need for Speed Most Wanted (2005)  ·  Windows PC 1.3
 Unlimited Manager 1.1.2  /  Загрузка и установка
 
-01   Unlimited Manager   ·   262.2 MB
-Unlimited-Manager-1.1.2.exe
-Для установки, восстановления или добавления ресурсов откройте DOWNLOAD.url. По
-умолчанию выбраны только основные файлы. Архив ZIP не требуется.
-
-02   Core Update   ·   3.5 MB
-Unlimited-Core-Update-1.1.2.exe
-Для официальных версий 1.1.0 и 1.1.1 обновление из CORE-UPDATE.url заменяет только
-d3d9.dll. Создаётся резервная копия. Если файл неизвестен, обновление останавливается.
-Выберите один EXE.
+Unlimited-Manager-1.1.2.exe   ·   262.2 MB
+Откройте DOWNLOAD.url, чтобы установить, обновить или восстановить Unlimited. Если
+Unlimited уже установлен, выберите ту же папку игры. Оставьте пункт «Только основные
+файлы», чтобы восстановить недостающие основные файлы и сохранить настройки. Архив ZIP
+не требуется.
 
 SHA-256   /   PowerShell
 Сравните SHA-256 загруженного файла со значением в SHA256-GITHUB.url. Если значения
 отличаются, загрузите файл заново.
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Manager-1.1.2.exe'
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Core-Update-1.1.2.exe'
 
 PC 1.3   /   speed.exe
 Закройте игру, сделайте копию сохранений и выберите папку с файлом speed.exe. Для

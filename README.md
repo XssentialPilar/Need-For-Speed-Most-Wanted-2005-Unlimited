@@ -6,13 +6,11 @@ Race through Rockport with up to three friends on one PC. Bring Xbox 360 lightin
 
 ## Download 1.1.2
 
-| What you need | Download | What changes |
-| --- | --- | --- |
-| First install, repair or optional resources | [**Unlimited Manager**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) · 262.2 MB | Installs the essentials by default. Works on its own. |
+[**Download Unlimited Manager 1.1.2**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) · 262.2 MB · Windows PC 1.3
 
 [Installation in 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Installation-Guides-1.1.2.zip) · [SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt) · [Release notes](docs/releases/v1.1.2.md) · [Player guide](docs/player-guide.md)
 
-**Already using Unlimited?** Use Core Update for the handling correction. Settings, controls and resources stay in place. If the updater cannot identify your DLL, it stops. Check your installation before using the Manager. You only need one EXE.
+Use the same installer for a new installation, an update or a repair. **Already playing Unlimited?** Close the game, back up your saves and run the Manager in your existing game folder. Leave **Essentials only** selected to update the runtime and restore missing essential files while keeping your settings. You can run it again even if the game already reports 1.1.2.
 
 ## What's new on the road
 
@@ -24,7 +22,7 @@ Each player has a separate input curve. Analog sticks retain their travel. The g
 
 Close the game, back up your saves and point Manager at the folder containing `speed.exe`. **Essentials only** is preselected, even with both archives present. For an optional pack, keep the ZIP intact beside the EXE or use **Browse**. Select **one** pack and review the summary before installation.
 
-> The optional resource ZIPs will be published separately. Neither is required for the Manager or Core Update. They have no version number and contain no installer.
+> The optional resource ZIPs will be published separately. The Manager works without them. They have no version number and contain no installer.
 
 | Component | Essentials | Pure 360 Package | Xtreme Package |
 | --- | :---: | :---: | :---: |

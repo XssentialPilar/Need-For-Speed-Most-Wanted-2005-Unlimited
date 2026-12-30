@@ -1,8 +1,6 @@
 # Unlimited Manager 1.1.2
 
-Para actualizar **solo el núcleo** de una instalación oficial 1.1.0 o 1.1.1, usa `Unlimited Core Update 1.1.2.exe`. El parche verifica la DLL anterior, guarda una copia `d3d9.<huella>.bak` junto a ella y sustituye únicamente `d3d9.dll`. No requiere ZIP. Si la DLL no coincide con una versión admitida, el parche se detiene.
-
-Para instalar desde cero o añadir recursos, usa **Unlimited Manager 1.1.2.exe**. La distribución anterior de Full conserva sus archivos y su versión.
+Usa **Unlimited Manager 1.1.2** para instalar, actualizar, reparar o añadir recursos. Para actualizar una instalación existente, selecciona su carpeta y deja **Solo esenciales**. El Manager conserva tu configuración y repone los componentes esenciales que falten, incluso si el juego ya indica 1.1.2.
 
 **Dirección en pantalla dividida.** La versión 1.1.1 enviaba el giro máximo en la primera lectura digital. En 1.1.2, una pulsación de teclado o de dos botones digitales asignados a la dirección empieza al 18 % y llega al 100 % al mantenerla 160 ms. Soltar cancela la entrada inmediatamente y cambiar de sentido reinicia la curva. Los sticks conservan su recorrido analógico. El cambio se aplica a la entrada de cada jugador, sin alterar los valores de dirección, agarre, suspensión ni mejoras del coche.
 
@@ -46,16 +44,14 @@ Para compilar desde la raíz, prepara una [DLL con los recursos de consola y HEV
 ```powershell
 ./installer/manager/build.ps1 -Runtime $dll -Reference $reference -TrackDelta $delta -Full $full -Stock $stock
 ./installer/manager/build.ps1 -Runtime $dll -ReuseResources
-./installer/manager/build.ps1 -Runtime $dll -CoreOnly
 ```
 
-La primera orden prepara los dos ZIP y el Manager. La segunda recompila el Manager con los catálogos y el contenido ya preparados. La tercera crea el parche pequeño en `dist/updates`. Usa solo la orden correspondiente al cambio. Si cambia un recurso, regenera los paquetes que lo usan y recompila el Manager con los nuevos catálogos. `packages.py --only pure` o `--only xtreme` limita la reconstrucción a un paquete. El Manager comprueba el tamaño y SHA-256 completo del ZIP antes de utilizar las posiciones de su catálogo interno. Una nueva edición de un ZIP necesita un catálogo compatible. No recomprimas los archivos.
+La primera orden prepara los dos ZIP y el Manager. La segunda recompila el Manager con los catálogos y el contenido ya preparados. Distribuye el Manager también para las correcciones. Si cambia un recurso, regenera los paquetes que lo usan y recompila el Manager con los nuevos catálogos. `packages.py --only pure` o `--only xtreme` limita la reconstrucción a un paquete. El Manager comprueba el tamaño y SHA-256 completo del ZIP antes de utilizar las posiciones de su catálogo interno. Una nueva edición de un ZIP necesita un catálogo compatible. No recomprimas los archivos.
 
 La prueba completa requiere espacio adicional para la instalación temporal, los archivos intermedios y los respaldos. No inicia el juego.
 
 ```powershell
-python -B tests/verify_manager.py dist/Unlimited-Manager dist/manager-work $stock $stockHud --run detection controls pure xtreme
-python -B tests/verify_manager.py dist/Unlimited-Manager dist/manager-work $stock $stockHud --previous $dll110 $dll111
+python -B tests/verify_manager.py dist/Unlimited-Manager dist/manager-work $stock $stockHud --run repair detection controls pure xtreme
 python -B tests/verify_installer_locales.py
 ```
 

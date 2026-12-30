@@ -1,17 +1,15 @@
 # Unlimited player guide
 
-## Choose a download
+## Unlimited Manager 1.1.2
 
-[Unlimited Manager 1.1.2](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) installs the essentials or adds one optional resource pack to **Most Wanted (2005) for Windows, PC 1.3**. The game must already be installed.
-
-[Core Update 1.1.2](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Core-Update-1.1.2.exe) applies the steering fix to a recognized official 1.1.0 or 1.1.1 runtime. It backs up `d3d9.dll` as `d3d9.<hash prefix>.bak` and replaces only the DLL. Use this route to keep existing resource files and settings. If the runtime is already current, there is nothing to replace. If a third-party DLL is detected, the update stops.
+[Download Unlimited Manager](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) for **Most Wanted (2005) for Windows, PC 1.3**. The game must already be installed. Use the same EXE for new installations, updates and repairs.
 
 [Guides in 12 languages](installation/README.md) · [Release checksums](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt)
 
 ## Install or update
 
 1. Close the game. Back up your saves and any customized game files. Verify your download before running it.
-2. For Core Update, choose the folder containing `speed.exe` and finish. For the Manager, continue below.
+2. For an update or repair, use the existing game folder containing `speed.exe`. The Manager can restore missing essential files even when the runtime is current.
 3. To install essentials, run the Manager on its own. To add resources, place `Pure 360 Package.zip` or `Xtreme Package.zip` beside the Manager. Leave the original filenames and contents intact. You can also select an archive elsewhere with **Browse**.
 4. Select the game folder and review the resource choice. **Essentials only** stays selected until you choose a package. You can install one ZIP at a time. Xtreme already contains the Pure files.
 5. Leave room for staging and backups. Wait for the final checks to finish. Keep `UnlimitedCommunity\BeforeUnlimited` for recovery. Existing settings are preserved.
@@ -28,11 +26,10 @@ Pure skips older remastered roads and HEVC movies. If the 8K texture bank is alr
 
 ### Verify the files in PowerShell
 
-Run the command for your EXE in the download folder. Compare the result with the matching line in [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt). If it differs, download that file again before running it.
+Run this command in the download folder. Compare the result with the matching line in [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt). If it differs, download that file again before running it.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Manager-1.1.2.exe'
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Core-Update-1.1.2.exe'
 ```
 
 ### If Setup reports a problem

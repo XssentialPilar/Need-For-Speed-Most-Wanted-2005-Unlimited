@@ -7,7 +7,7 @@
 - Split-screen digital steering starts at 18% and builds to full lock over 160 ms. Releasing clears the input immediately. Reversing restarts the ramp.
 - Unlimited Manager installs essentials by default and accepts one optional resource archive. It checks the archive size and SHA-256 before import.
 - Pure 360 and Xtreme share the 295-file HD interface and 209 vehicle files. Xtreme adds the 4K/8K remaster banks and 4K cinematics.
-- Core Update replaces only the runtime on recognized 1.1.0 and 1.1.1 installations, with a backup.
+- Use the same Manager to install, update or repair the essentials. Existing settings are preserved.
 
 ## v1.1.1 · Standard Edition
 
