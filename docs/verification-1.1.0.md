@@ -1,6 +1,6 @@
 # Unlimited 1.1.0 verification
 
-[Full Edition on Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [SHA-256 for Full](checksums/v1.1.0-full.txt) · [SHA-256 manifest for GitHub installers](checksums/v1.1.0.txt)
+[SHA-256 for Full](checksums/v1.1.0-full.txt) · [SHA-256 manifest for GitHub installers](checksums/v1.1.0.txt)
 
 | Package | Bytes | Isolated installation checks |
 | --- | ---: | --- |

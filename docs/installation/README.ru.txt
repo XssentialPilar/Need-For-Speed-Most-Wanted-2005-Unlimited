@@ -1,53 +1,32 @@
-﻿Need for Speed Most Wanted (2005)  ·  Unlimited 1.1.1
-Загрузка и установка
+﻿Need for Speed Most Wanted (2005)  ·  Windows PC 1.3
+Unlimited Manager 1.1.2  /  Загрузка и установка
 
-Требуется установленная оригинальная игра для Windows версии 1.3. Если вам нужны
-дополнения из Full Edition, сначала прочитайте последний раздел.
+01   Unlimited Manager   ·   262.2 MB
+Unlimited-Manager-1.1.2.exe
+Для установки, восстановления или добавления ресурсов откройте DOWNLOAD.url. По
+умолчанию выбраны только основные файлы. Архив ZIP не требуется.
 
-Standard Edition 1.1.1  ·  GitHub  ·  1,09 ГБ
-─────────────────────────────────────────────
+02   Core Update   ·   3.5 MB
+Unlimited-Core-Update-1.1.2.exe
+Для официальных версий 1.1.0 и 1.1.1 обновление из CORE-UPDATE.url заменяет только
+d3d9.dll. Создаётся резервная копия. Если файл неизвестен, обновление останавливается.
+Выберите один EXE.
 
-1. Откройте DOWNLOAD.url и скачайте установщик Standard Edition для установки или
-   обновления Unlimited.
-   NFSMW-Unlimited-Standard-Setup.exe
+SHA-256   /   PowerShell
+Сравните SHA-256 загруженного файла со значением в SHA256-GITHUB.url. Если значения
+отличаются, загрузите файл заново.
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Manager-1.1.2.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Core-Update-1.1.2.exe'
 
-2. Откройте PowerShell в папке загрузки. Сравните результат с контрольной суммой
-   EXE-файла в SHA256SUMS.txt (SHA256-GITHUB.url). Если значения различаются,
-   скачайте файл заново перед установкой.
+PC 1.3   /   speed.exe
+Закройте игру, сделайте копию сохранений и выберите папку с файлом speed.exe. Для
+добавления ресурсов поместите исходный ZIP рядом с программой Manager или укажите путь
+к нему. Выберите только один пакет. Архивы распространяются отдельно.
 
-   PowerShell  ·  SHA-256
-   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Standard-Setup.exe').Hash
+  • Только основные файлы
+  • Pure 360 Package.zip
+  • Xtreme Package.zip
 
-3. Закройте игру и создайте резервную копию сохранений. Запустите EXE-файл Standard
-   Edition и укажите папку игры с файлом speed.exe. Чтобы сохранить текущие ролики,
-   оставьте поле для видео пустым.
-
-4. Запустите игру привычным ярлыком. Для графики Xbox 360 выберите DirectX 9,
-   включите эффекты Xbox 360 в настройках видео и перезапустите игру.
-
-DOWNLOAD.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe
-
-SHA256-GITHUB.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt
-
-Full Edition 1.1.0  ·  Дополнительные материалы  ·  Google Drive  ·  14,22 ГБ
-─────────────────────────────────────────────────────────────────────────────
-
-Это предыдущее издание включает текстуры 8K, обновлённые автомобили, саундтрек Xbox
-360 и 32 сцены в 4K. Если Full Edition уже установлена, установите только Standard
-Edition.
-
-Скачайте оба файла по ссылке FULL.url и сохраните их в одной папке под исходными
-именами. Сравните обе контрольные суммы со значениями по ссылке SHA256-FULL.url.
-Если обе совпадают, сначала запустите EXE-файл Full Edition, а затем установите
-Standard 1.1.1 в ту же папку игры.
-
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup.exe').Hash
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup-1.bin').Hash
-
-FULL.url
-https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link
-
-SHA256-FULL.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/blob/main/docs/checksums/v1.1.0-full.txt
+На разделённом экране поворот начинается сразу и усиливается при удержании. В Pure 360
+входят графика и дороги Xbox, HD-меню, музыка, звуки моторов, ролики VP6 и обновлённые
+машины. Xtreme добавляет видео 4K и текстуры 4K/8K.

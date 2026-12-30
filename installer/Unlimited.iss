@@ -1,13 +1,18 @@
 #ifndef BuildPayload
   #error BuildPayload must point to the staged game and setup DLLs.
 #endif
-#if !Defined(EmbeddedHudPayload) && !Defined(RuntimeOnlyBuild) && !Defined(ConsoleUpdateOnly)
+#if !Defined(EmbeddedHudPayload) && !Defined(RuntimeOnlyBuild) && !Defined(ConsoleUpdateOnly) && !Defined(ManagerBuild)
   #error The standard installer requires an embedded HD payload.
 #endif
 
 [Setup]
 AppId=NFSMW-Unlimited
 AppName=Need for Speed Most Wanted 2005 Unlimited
+#ifdef ManagerBuild
+AppVersion=1.1.2
+AppVerName=Unlimited Manager 1.1.2
+VersionInfoVersion=1.1.2.0
+#else
 AppVersion=1.1.1
 #ifdef StandardBuild
 AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.1 - Standard Edition
@@ -15,6 +20,7 @@ AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.1 - Standard Edition
 AppVerName=Need for Speed Most Wanted 2005 Unlimited 1.1.1
 #endif
 VersionInfoVersion=1.1.1.0
+#endif
 AppPublisher=XssentialPilar
 AppPublisherURL=https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited
 MinVersion=6.1sp1
@@ -36,7 +42,11 @@ PrivilegesRequiredOverridesAllowed=commandline
 CloseApplications=no
 RestartApplications=no
 Uninstallable=no
-#ifdef ConsoleUpdateOnly
+#ifdef ManagerBuild
+OutputBaseFilename=Unlimited Manager 1.1.2
+VersionInfoDescription=Unlimited Manager
+Compression=lzma2/fast
+#elif Defined(ConsoleUpdateOnly)
 OutputBaseFilename=NFSMW-Unlimited-Console-Update
 VersionInfoDescription=Unlimited Xbox 360 Integration Update
 Compression=lzma2/fast
@@ -88,6 +98,17 @@ Name: "da"; MessagesFile: "compiler:Languages\Danish.isl"
 #include "include\Messages.iss"
 #include "include\StudioMessages.iss"
 
+#ifdef ManagerBuild
+#include "manager\Messages.iss"
+[Tasks]
+Name: "manager"; Description: "Unlimited Manager"; Flags: checkedonce
+#define LocalGraphics "; Check: UseBuiltInGraphics"
+#define MovieCodec "; Check: WantXtreme"
+#else
+#define LocalGraphics ""
+#define MovieCodec ""
+#endif
+
 #ifdef EmbeddedHudPayload
 [Tasks]
 Name: "hdhud"; Description: "{cm:InstallHud}"
@@ -100,7 +121,10 @@ Source: "artwork\garage.png"; Flags: dontcopy solidbreak
 Source: "artwork\workshop.png"; Flags: dontcopy solidbreak
 Source: "artwork\grid.png"; Flags: dontcopy solidbreak
 #endif
-#ifndef ConsoleUpdateOnly
+#ifdef ManagerBuild
+Source: "{#BuildPayload}\pure.txt"; Flags: dontcopy solidbreak
+Source: "{#BuildPayload}\xtreme.txt"; Flags: dontcopy solidbreak
+#elif !Defined(ConsoleUpdateOnly)
 Source: "upscaled-hud-checksums.tsv"; Flags: dontcopy solidbreak
 #endif
 #ifdef EmbeddedHudPayload
@@ -114,7 +138,7 @@ Source: "{#BuildPayload}\UnlimitedTextures.bin"; DestDir: "{app}\GLOBAL"; Flags:
 #endif
 #endif
 #ifdef EmbeddedConsolePack
-Source: "{#BuildPayload}\UnlimitedXboxTextures.bin"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak
+Source: "{#BuildPayload}\UnlimitedXboxTextures.bin"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak{#LocalGraphics}
 #ifndef StandardBuild
 Source: "{#BuildPayload}\X3_Music.mpf"; DestDir: "{app}\SOUND\PFDATA"; Flags: ignoreversion
 #ifdef EmbeddedNtscMovies
@@ -139,15 +163,15 @@ Source: "{#BuildPayload}\STREAML2X6.BUN"; DestDir: "{app}\TRACKS"; Flags: ignore
 Source: "{#BuildPayload}\WorldRenderer\World360.dll"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion solidbreak
 Source: "{#BuildPayload}\WorldRenderer\World360.ini"; DestDir: "{app}\UnlimitedCommunity"; Flags: onlyifdoesntexist
 Source: "{#BuildPayload}\WorldRenderer\Xbox360Stuff-LICENSE.txt"; DestDir: "{app}\UnlimitedCommunity\World360"; Flags: ignoreversion
-Source: "{#BuildPayload}\WorldRenderer\FX\*"; DestDir: "{app}\FX"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#BuildPayload}\GLOB36B.LZC"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak
-Source: "{#BuildPayload}\INGAM36A.BUN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak
-Source: "{#BuildPayload}\DYNTEX36.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak
-Source: "{#BuildPayload}\ConsolePlatforms\*.BIN"; DestDir: "{app}\FRONTEND\PLATFORMS\Unlimited360"; Flags: ignoreversion solidbreak
+Source: "{#BuildPayload}\WorldRenderer\FX\*"; DestDir: "{app}\FX"; Flags: ignoreversion recursesubdirs createallsubdirs{#LocalGraphics}
+Source: "{#BuildPayload}\GLOB36B.LZC"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak{#LocalGraphics}
+Source: "{#BuildPayload}\INGAM36A.BUN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak{#LocalGraphics}
+Source: "{#BuildPayload}\DYNTEX36.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion solidbreak{#LocalGraphics}
+Source: "{#BuildPayload}\ConsolePlatforms\*.BIN"; DestDir: "{app}\FRONTEND\PLATFORMS\Unlimited360"; Flags: ignoreversion solidbreak{#LocalGraphics}
 #endif
 #ifdef EmbeddedConsoleVault
-Source: "{#BuildPayload}\ATTRIBUTE360.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion
-Source: "{#BuildPayload}\ATTRIBX36ALT.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion
+Source: "{#BuildPayload}\ATTRIBUTE360.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion{#LocalGraphics}
+Source: "{#BuildPayload}\ATTRIBX36ALT.BIN"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion{#LocalGraphics}
 #endif
 #ifdef EmbeddedNtscMovies
 #include EmbeddedNtscMovies
@@ -157,6 +181,7 @@ Source: "{#BuildPayload}\vehicle-archives.txt"; Flags: dontcopy
 #include EmbeddedVehicleArchives
 #endif
 #ifdef EmbeddedHevcOpening
+#ifndef ManagerBuild
 #ifdef EmbeddedHevcCatalog
 #include EmbeddedHevcCatalog
 #elif Defined(StandardVp6Hash)
@@ -165,15 +190,20 @@ Source: "{#BuildPayload}\MOVIES_HEVC\ealogo_spanish_pal.mp4"; DestDir: "{app}\MO
 #else
 Source: "{#BuildPayload}\MOVIES_HEVC\ealogo_spanish_pal.mp4"; DestDir: "{app}\MOVIES_HEVC"; Flags: ignoreversion; Check: HasSpanishOpening; BeforeInstall: BackupOriginal('MOVIES_HEVC\ealogo_spanish_pal.mp4')
 #endif
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\avcodec-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avcodec-62.dll')
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\avformat-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avformat-62.dll')
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\avutil-60.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avutil-60.dll')
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\COPYING.LGPLv2.1"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\FFmpeg-NOTICE.txt"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\FFmpeg-source.sha256"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
-Source: "{#BuildPayload}\MOVIES_HEVC\codec\build_hevc_codec.sh"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion
 #endif
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\avcodec-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avcodec-62.dll'){#MovieCodec}
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\avformat-62.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avformat-62.dll'){#MovieCodec}
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\avutil-60.dll"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion; BeforeInstall: BackupOriginal('MOVIES_HEVC\codec\avutil-60.dll'){#MovieCodec}
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\COPYING.LGPLv2.1"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion{#MovieCodec}
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\FFmpeg-NOTICE.txt"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion{#MovieCodec}
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\FFmpeg-source.sha256"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion{#MovieCodec}
+Source: "{#BuildPayload}\MOVIES_HEVC\codec\build_hevc_codec.sh"; DestDir: "{app}\MOVIES_HEVC\codec"; Flags: ignoreversion{#MovieCodec}
+#endif
+#ifdef ManagerBuild
+Source: "manager\ReleaseNotice.txt"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion solidbreak
+#else
 Source: "ReleaseNotice.txt"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion solidbreak
+#endif
 #define ControllerRoot "..\third-party\controllers"
 #ifdef StandardBuild
   #define RuntimeCheck(str Root, str Relative) \
@@ -194,7 +224,7 @@ Source: "{#BuildPayload}\RoadSurfaces.bin"; DestDir: "{app}\UnlimitedCommunity";
 Source: "{#BuildPayload}\SolarOccluders.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion; BeforeInstall: BackupOriginal('UnlimitedCommunity\SolarOccluders.bin')
 #endif
 #ifdef EmbeddedConsoleSolarOccluders
-Source: "{#BuildPayload}\SolarOccluders360.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion; BeforeInstall: BackupOriginal('UnlimitedCommunity\SolarOccluders360.bin')
+Source: "{#BuildPayload}\SolarOccluders360.bin"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion; BeforeInstall: BackupOriginal('UnlimitedCommunity\SolarOccluders360.bin'){#LocalGraphics}
 #endif
 Source: "{#BuildPayload}\Discx\*"; DestDir: "{app}\UnlimitedCommunity\Discx"; Flags: ignoreversion recursesubdirs
 Source: "..\LICENSE"; DestDir: "{app}\UnlimitedCommunity"; DestName: "Unlimited-LICENSE.txt"; Flags: ignoreversion
@@ -206,9 +236,13 @@ Source: "..\third-party\controllers\Xidi.ini"; DestDir: "{app}"; Flags: onlyifdo
 Source: "{#ControllerRoot}\MWU_PadPrompts.tpk"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion; {#RuntimeBackup(ControllerRoot, "GLOBAL\MWU_PadPrompts.tpk")}
 Source: "..\third-party\controllers\Licenses\*.txt"; DestDir: "{app}\UnlimitedCommunity\ControllerLicenses"; Flags: ignoreversion
 #ifndef ConsoleUpdateOnly
-Source: "NFSMW-Unlimited.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
+#ifdef ManagerBuild
+Source: "{#BuildPayload}\Pure.ini"; DestDir: "{app}"; DestName: "NFSMW-Unlimited.ini"; Flags: onlyifdoesntexist; Check: WantPure
+Source: "{#BuildPayload}\Xtreme.ini"; DestDir: "{app}"; DestName: "NFSMW-Unlimited.ini"; Flags: onlyifdoesntexist; Check: WantXtreme
+#endif
+Source: "NFSMW-Unlimited.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist{#LocalGraphics}
 Source: "..\third-party\xenon\NFSMW_XenonEffects.asi"; DestDir: "{app}\UnlimitedCommunity"; Flags: ignoreversion
-Source: "..\third-party\xenon\XenonEffects.tpk"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion
+Source: "..\third-party\xenon\XenonEffects.tpk"; DestDir: "{app}\GLOBAL"; Flags: ignoreversion{#LocalGraphics}
 Source: "..\third-party\xenon\NFSMW_XenonEffects.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\third-party\xenon\LICENSE"; DestDir: "{app}\UnlimitedCommunity"; DestName: "NFSMW_XenonEffects-LICENSE.txt"; Flags: ignoreversion
 Source: "{#LegacyUcrt}\*.dll"; DestDir: "{app}"; Flags: onlyifdoesntexist; OnlyBelowVersion: 10.0

@@ -1,48 +1,18 @@
-# Unlimited 1.1.1 · Download and installation
+# Unlimited Manager 1.1.2 · Installation
 
-[Download Standard Edition 1.1.1](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe) · [SHA-256 checksums](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt) · [Download all 12 guides](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Download-Guide.zip)
+**Most Wanted (2005) · Windows PC 1.3**
 
-## Standard Edition 1.1.1
+[English](README.en.txt) · [Español](README.es.txt) · [Français](README.fr.txt) · [Deutsch](README.de.txt) · [Italiano](README.it.txt) · [Nederlands](README.nl.txt)
 
-Use this single 1.09 GB installer for a new installation or an update. You need the original Windows PC game, Need for Speed Most Wanted (2005), version 1.3. If you want the optional [Full Edition extras](#full-edition-110), read that section before installing.
+[Português](README.pt.txt) · [Polski](README.pl.txt) · [Русский](README.ru.txt) · [日本語](README.ja.txt) · [Svenska](README.sv.txt) · [Dansk](README.da.txt)
 
-1. Download `NFSMW-Unlimited-Standard-Setup.exe` and `SHA256SUMS.txt`.
-2. Open PowerShell in the download folder and run the command below. Compare the result with the installer entry in `SHA256SUMS.txt`. If they differ, download the installer again.
-3. Close the game and back up your saves. Run the Standard EXE and choose the game folder containing `speed.exe`. Leave the optional video field blank to keep your current videos.
-4. Start the game with your usual shortcut. To use the Xbox 360 renderer, select DirectX 9, enable Xbox 360 effects in Video and restart the game.
-
-```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Standard-Setup.exe').Hash
-```
-
-## Localized guides
-
-The ZIP includes this index, 12 text guides and four Windows shortcuts. Extract the ZIP before using the shortcuts. Each guide also includes the direct links.
-
-| Language | Guide |
+| Choose one EXE | When to use it |
 | --- | --- |
-| Dansk | [Download og installation](README.da.txt) |
-| Deutsch | [Download und Installation](README.de.txt) |
-| English | [Download and installation](README.en.txt) |
-| Español | [Descarga e instalación](README.es.txt) |
-| Français | [Téléchargement et installation](README.fr.txt) |
-| Italiano | [Download e installazione](README.it.txt) |
-| 日本語 | [ダウンロードとインストール](README.ja.txt) |
-| Nederlands | [Downloaden en installeren](README.nl.txt) |
-| Polski | [Pobieranie i instalacja](README.pl.txt) |
-| Português | [Download e instalação](README.pt.txt) |
-| Русский | [Загрузка и установка](README.ru.txt) |
-| Svenska | [Nedladdning och installation](README.sv.txt) |
+| [Unlimited Manager](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) · 262.2 MB | New installation, repair or optional resources. Essentials work without either ZIP. |
+| [Core Update](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Core-Update-1.1.2.exe) · 3.5 MB | Apply the steering fix to a recognized official 1.1.0 or 1.1.1 installation. Only `d3d9.dll` is replaced after backup. |
 
-## Full Edition 1.1.0
+[SHA-256 checksums](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt) · [All 12 guides](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Installation-Guides-1.1.2.zip) · [Detailed player guide](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/blob/v1.1.2/docs/player-guide.md)
 
-[Optional Full Edition files on Google Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [SHA-256 for both files](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/blob/main/docs/checksums/v1.1.0-full.txt)
+Close the game and back up your saves. Choose the game folder containing `speed.exe`. If you have a resource pack, keep the original ZIP beside the Manager or select it with **Browse**. Leave **Essentials only** selected for the base install. **Pure 360 Package.zip** and **Xtreme Package.zip** are separate downloads. Use only one. Xtreme already includes the Pure files.
 
-This earlier 14.22 GB release includes 8K textures, 209 remastered vehicle files, the Xbox 360 soundtrack and 32 distinct 4K scenes across 69 localized video files. If Full is already installed, just run Standard 1.1.1.
-
-To add these extras, download `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` into the same folder. Keep their original names. Verify both hashes in PowerShell against the Full Edition checksums. If both match, run the Full EXE first. Then install Standard 1.1.1 in the same game folder to update Unlimited.
-
-```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup.exe').Hash
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup-1.bin').Hash
-```
+In the guide archive, `DOWNLOAD.url` opens the Manager download, `CORE-UPDATE.url` opens the small patch and `SHA256-GITHUB.url` opens the checksum list.

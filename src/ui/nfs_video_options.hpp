@@ -73,7 +73,7 @@ void LoadVideoEffectsSettings() {
     savedRenderScale = scale < 0 ? -1 : std::clamp(scale, int(minRenderScale), int(maxRenderScale));
     performanceMode = unlimited_performance::ReadMode(read(L"PerformanceMode", 0));
     rearviewEffects = static_cast<RearviewEffects>(std::clamp(read(rearviewEffectsKey, 0), 0, 2));
-    unlimited_textures::Open(settingsPath);
+    if (!pureConsoleResources) unlimited_textures::Open(settingsPath);
     unlimited_textures::preference = unlimited_textures::ReadQuality(read(unlimited_textures::preferenceKey, 0));
     unlimited_textures::startup = unlimited_textures::preference;
     ApplyHardwarePerformance();

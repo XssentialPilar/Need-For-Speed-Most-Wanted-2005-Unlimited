@@ -1,14 +1,18 @@
 # PC 1.3 compatibility, display and driving checks
 
-These instructions reproduce the [Standard Edition 1.1.1 checks](verification-1.1.1.md) on Windows. Use disposable copies of the game and replace the example paths with your own. For normal installation, see the [player guide](player-guide.md#install-or-update).
+Use disposable game directories on Windows. Keep all reference inputs separate from the test destination.
+
+## Unlimited Manager 1.1.2
+
+Follow the [build and test commands](../installer/manager/README.md) and the [verification record](verification-1.1.2.md). Use the game and HUD sources specified there. Run both full package checks on separate clean fixtures. Supply previous official DLLs to cover Core Update, including rejection of an unrelated DLL.
 
 ## Standard Edition 1.1.1
 
-Download the [Standard installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe) and compare its SHA-256 with [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt). The [12-language guide](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Download-Guide.zip) covers installation. For a local package, follow the [Standard build instructions](build.md#standard-all-in-one-installer) and keep the matching `d3d9.dll`.
+For historical checks, compare the archived installer with the [1.1.1 manifest](checksums/v1.1.1.txt).
 
 Run the commands from the repository root on 64-bit Windows with Python 3.11 or newer, assertions enabled and the x86 LLVM-MinGW tools on `PATH`. The package comparison expects a clean **Compact 1.1.0** installation as its historical reference. Full Edition 1.1.0 and the historical Console Update have different contents and cannot serve as this reference.
 
-1. Check the [archived checksum](checksums/v1.1.0.txt) for the [Compact 1.1.0 reference installer](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0/NFSMW-Unlimited-Compact-Setup.exe).
+1. Check the [archived checksum](checksums/v1.1.0.txt) for the Compact 1.1.0 reference installer.
 2. Run that installer on a disposable folder containing the 295 stock HUD files, original `speed.exe`, 160 engine GINs, `TRACKS/STREAML2RA.BUN` and `MOVIES/ealogo_spanish_pal.vp6`. Keep the original backups and exclude unrelated files.
 3. Pass this installation as `--reference`, a clean PC 1.3 source as `--retail` and the untouched HUD directory as `--stock-hud`. The reference must contain the LAA executable and its original backup. Choose a log directory outside all three folders.
 4. Supply the 1.1.1 runtime as `--runtime`. For the release build, check its SHA-256 against the [runtime record](verification-1.1.1.md#contents). The optional import test also needs the approved 119-frame Spanish VP6. The track tests require the matching UPS delta and a verified alternate track.
@@ -95,7 +99,7 @@ The HD HUD is one set of 295 files. A missing, modified, redirected or protected
 
 ## Separate development builds
 
-The following test expects two local development packages named `NFSMW-Unlimited-Runtime-Setup.exe` and `NFSMW-Unlimited-Setup.exe` in the builds directory. Keep these separate from the [Full Edition 1.1.0 files on Drive](player-guide.md#installing-full-from-google-drive), which include an EXE with the same name. Supply a matching DLL to check the installed binary. The movie option requires a valid VP6 file with a matching original under the retail directory. The script copies fixtures into a temporary directory and runs Setup there with the current user's permissions.
+The following test expects two local development packages named `NFSMW-Unlimited-Runtime-Setup.exe` and `NFSMW-Unlimited-Setup.exe` in the builds directory. Keep these separate from the archived Full Edition 1.1.0 files, which include an EXE with the same name. Supply a matching DLL to check the installed binary. The movie option requires a valid VP6 file with a matching original under the retail directory. The script copies fixtures into a temporary directory and runs Setup there with the current user's permissions.
 
 ```powershell
 python -B tests/verify_compatibility.py --builds C:/QA/Setup --retail C:/QA/PC13 --stock-hud C:/QA/Stock --hd C:/QA/HD --runtime C:/QA/d3d9.dll --movie C:/QA/VP6/ealogo_spanish_pal.vp6

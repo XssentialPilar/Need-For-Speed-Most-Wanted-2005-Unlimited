@@ -1,6 +1,6 @@
 # Building Unlimited
 
-For a fresh checkout, start with the [runtime-only installer](#runtime-only-development-build). The [Standard Edition 1.1.1 package](#standard-all-in-one-installer) also requires game data and prepared assets outside this repository. Players can use the [installation guide](player-guide.md#install-or-update) without building from source.
+For a fresh checkout, start with the [runtime-only installer](#runtime-only-development-build). The [Unlimited Manager build](#unlimited-manager-112) also requires game data and prepared assets outside this repository. Players can use the [installation guide](player-guide.md#install-or-update) without building from source.
 
 Run the commands in PowerShell from the repository root on Windows.
 
@@ -24,7 +24,13 @@ Use `-MaterialOcclusionPack <path-to-MaterialOcclusion.bin>` to include a verifi
 
 Use `-SolarOccluderDirectory <prepared-directory>` to include the depth geometry for tunnels and other covered roads. The generator reads the installed track archives and writes the coverage report alongside the assets. [Solar geometry and verification](renderer/solar-occlusion.md)
 
+## Unlimited Manager 1.1.2
+
+Use the [Manager build script and input inventory](../installer/manager/README.md) with the production runtime. The first build stages the essentials and creates both unversioned ZIPs. Use `-ReuseResources` to rebuild the Manager against the existing catalogs. For a runtime-only fix, `-CoreOnly` produces the small updater. Run the [Manager checks](compatibility-tests.md#unlimited-manager-112) before distribution.
+
 ## Complete local installer with optional assets
+
+The following sections document earlier packaging workflows for maintainers reproducing archived builds.
 
 Start with a supported PC 1.3 installation whose HD resource files match the `HD` column in `installer/upscaled-hud-checksums.tsv`. The existing stable full installer can prepare those files. For console builds, the same source also needs the expected stock track, audio and vault inputs. The source is read by the build. Install and test the result on a separate copy of the game.
 
@@ -172,6 +178,6 @@ The repository carries the source and build recipes. Prepare compatible retail d
 
 ## Earlier 1.1.0 packages
 
-[Full 1.1.0](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) ships as an EXE and its matching BIN. The [Full checksums](checksums/v1.1.0-full.txt) identify that pair. The Full build combines the texture bank, vehicle bundle, localized NTSC movies and HEVC bundle. Keep both output files together when testing Setup.
+Full 1.1.0 shipped as an EXE and its matching BIN. The [Full checksums](checksums/v1.1.0-full.txt) identify that pair. The Full build combines the texture bank, vehicle bundle, localized NTSC movies and HEVC bundle. Keep both output files together when testing Setup.
 
 The [historical GitHub installers](checksums/v1.1.0.txt) used `-Compact` or `-ConsoleUpdateOnly` with the 1.1.0 source. Neither package is a prerequisite for installing Standard. The reference-based build and the package comparison above use Compact 1.1.0 as a source of verified files.

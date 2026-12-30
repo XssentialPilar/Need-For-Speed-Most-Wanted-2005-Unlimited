@@ -147,6 +147,9 @@ end;
 
 procedure DeinitializeSetup;
 begin
+  #ifdef ManagerBuild
+  ReleasePackage;
+  #endif
   EndMeter;
 end;
 
@@ -237,13 +240,23 @@ end;
 
 procedure ReadHighlights(Sender: TObject);
 begin
+  #ifdef ManagerBuild
+  MsgBox(CustomMessage('PackNews'), mbInformation, MB_OK);
+  #else
   MsgBox(CustomMessage('Highlights'), mbInformation, MB_OK);
+  #endif
 end;
+
+#ifdef ManagerBuild
+#include "..\manager\Picker.iss"
+#endif
 
 procedure InitializeWizard;
 var
   X,W,Y,B,BodyH,FontSize: Integer;
+  #ifndef ManagerBuild
   FilmNote, Title: TNewStaticText;
+  #endif
 begin
   X := LayoutX(80);
   W := LayoutX(874);
@@ -263,7 +276,11 @@ begin
     StepNumber.Alignment := taRightJustify;
     StepNumber.Font.Name := 'Consolas';
 
+    #ifdef ManagerBuild
+    EditionLabel := CopyLine(WizardForm,'UNLIMITED MANAGER    /    1.1.2',X,LayoutY(909),LayoutX(630),9,MutedInk,True);
+    #else
     EditionLabel := CopyLine(WizardForm,'STANDARD EDITION    /    1.1.1',X,LayoutY(909),LayoutX(551),9,MutedInk,True);
+    #endif
     EditionLabel.Font.Name := 'Consolas';
     WelcomeLabel1.Visible := False;
     WelcomeLabel2.SetBounds(X, LayoutY(584), LayoutX(593), LayoutY(170));
@@ -292,6 +309,9 @@ begin
     DirEdit.OnChange := @FolderEdited;
 
     SelectTasksLabel.Visible := False;
+    #ifdef ManagerBuild
+    InitializePackages(W,BodyH,B);
+    #else
     TasksList.SetBounds(0,0,W,ScaleY(48));
     Title := CopyLine(SelectTasksPage,CustomMessage('OptionalFilms'),0,ScaleY(70),W,11,GoldInk,True);
     FilmNote := CopyLine(SelectTasksPage,CustomMessage('KeepMovies'),0,Title.Top+Title.Height+ScaleY(6),W,FontSize,PaperInk,False);
@@ -303,7 +323,7 @@ begin
     Title.FocusControl := AssetEdits[1];
     FilmBrowse := ActionButton(SelectTasksPage,DirBrowseButton.Caption,W-B,Y,B,@BrowseAssetFolder);
     FilmBrowse.Tag := 1;
-
+    #endif
     ReadyLabel.Visible := False;
     ReadyMemo.SetBounds(0,0,W,BodyH-ScaleY(68));
     ReadyMemo.ScrollBars := ssVertical;
@@ -331,10 +351,18 @@ function UpdateReadyMemo(Space, NewLine, UserInfoInfo, DirInfo, TypeInfo, Compon
                          GroupInfo, TasksInfo: string): string;
 begin
   Result := DirInfo;
+  #ifdef ManagerBuild
+  Result := Result + NewLine + NewLine;
+  if UseBuiltInGraphics then Result := Result + CustomMessage('Essentials');
+  if WantPure then Result := Result + PackageName[1] + NewLine + Space + PackageFile[1];
+  if WantXtreme then Result := Result + PackageName[2] + NewLine + Space + PackageFile[2];
+  #else
   if TasksInfo <> '' then Result := Result + NewLine + NewLine + TasksInfo;
   if Trim(AssetEdits[1].Text) <> '' then
     Result := Result + NewLine + NewLine + CustomMessage('OptionalFilms') + NewLine +
       Space + Trim(AssetEdits[1].Text);
+  #endif
+
 end;
 
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
@@ -374,7 +402,11 @@ begin
       LoadScene('garage.png');
       WelcomeLabel1.Visible := ArtworkDisabled;
       if ArtworkDisabled then begin
+        #ifdef ManagerBuild
+        WelcomeLabel1.Caption := 'Need for Speed Most Wanted 2005' + #13#10 + 'Unlimited Manager';
+        #else
         WelcomeLabel1.Caption := 'Need for Speed Most Wanted 2005' + #13#10 + 'Unlimited Standard Edition';
+        #endif
         WelcomeLabel1.SetBounds(LayoutX(80),LayoutY(222),LayoutX(1440),LayoutY(300));
         StyleText(WelcomeLabel1,20,PaperInk,True);
         WelcomeLabel1.AdjustHeight;

@@ -16,6 +16,6 @@ The solar test exercised rays and aperture reflections. The vehicle light test c
 | Console Update | Verified shared runtime and controller assets. Preserved the existing configuration, console texture bank and installed VP6 replacement. |
 | Full | Verified the 8K texture bank, Xbox 360 soundtrack, all 69 localized VP6 replacements and 209 native vehicle archives against their input hashes. Original vehicle backups matched the stock hashes. Reinstalling over a modified vehicle archive preserved the entire installed vehicle set. |
 
-The SHA-256 values and file sizes reported by Google Drive for the Full setup EXE and BIN match the tested package. [Full Edition download](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
+The SHA-256 values and file sizes reported by Google Drive for the Full setup EXE and BIN match the tested package. [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
 
 Every installer displays the experimental notice for Very Hard in Quick Race. Physical controller coverage from earlier builds is documented separately. [Controller verification](../third-party/controllers/README.md) · [Installer inputs](build.md)

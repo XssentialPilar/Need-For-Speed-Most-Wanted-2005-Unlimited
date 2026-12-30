@@ -22,7 +22,11 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     return TRUE;
 }
 
-static BOOL hash_bytes(HANDLE file, DWORD remaining, UCHAR digest[32]) {
+typedef void (WINAPI *PackageProgress)(DWORD doneKiB, DWORD totalKiB);
+
+static BOOL hash_stream(HANDLE file, ULONGLONG remaining, UCHAR digest[32], PackageProgress progress) {
+    const ULONGLONG total = remaining;
+    ULONGLONG next = 0;
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_HASH_HANDLE hash = NULL;
     HANDLE heap = GetProcessHeap();
@@ -38,9 +42,13 @@ static BOOL hash_bytes(HANDLE file, DWORD remaining, UCHAR digest[32]) {
     if (!buffer || BCryptCreateHash(algorithm, &hash, buffer, storage_size, NULL, 0, 0) < 0) goto cleanup;
     while (remaining > 0) {
         DWORD count;
-        if (!ReadFile(file, buffer + storage_size, remaining < block_size ? remaining : block_size, &count, NULL) || !count ||
+        if (!ReadFile(file, buffer + storage_size, remaining < block_size ? (DWORD)remaining : block_size, &count, NULL) || !count ||
             count > remaining || BCryptHashData(hash, buffer + storage_size, count, 0) < 0) goto cleanup;
         remaining -= count;
+        if (progress && (total - remaining >= next || !remaining)) {
+            progress((DWORD)((total - remaining) >> 10), (DWORD)(total >> 10));
+            next = total - remaining + 8388608;
+        }
     }
     ok = BCryptFinishHash(hash, digest, 32, 0) >= 0;
 cleanup:
@@ -48,6 +56,50 @@ cleanup:
     if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
     if (buffer) HeapFree(heap, 0, buffer);
     return ok;
+}
+
+static BOOL hash_bytes(HANDLE file, DWORD remaining, UCHAR digest[32]) {
+    return hash_stream(file, remaining, digest, NULL);
+}
+
+// Keep the exact verified file open until staging completes, even if its
+// pathname changes. Manager never executes or extracts ZIP directory entries.
+HANDLE WINAPI OpenResourcePackage(LPCWSTR path, LONGLONG size, LPCWSTR expected, PackageProgress progress) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER actual;
+    UCHAR digest[32];
+    static const WCHAR digits[] = L"0123456789abcdef";
+    if (size <= 0 || !GetFileSizeEx(f, &actual) || actual.QuadPart != size ||
+        lstrlenW(expected) != 64 || !hash_stream(f, (ULONGLONG)size, digest, progress)) goto fail;
+    for (unsigned i = 0; i < 32; ++i)
+        if (expected[2*i] != digits[digest[i] >> 4] || expected[2*i+1] != digits[digest[i] & 15]) goto fail;
+    return f;
+fail:
+    CloseHandle(f);
+    return NULL;
+}
+
+BOOL WINAPI CopyResourceSlice(HANDLE file, LPCWSTR dest, LONGLONG offset, LONGLONG length) {
+    LARGE_INTEGER size, pos;
+    pos.QuadPart = offset;
+    if (!file || offset < 0 || length <= 0 || !GetFileSizeEx(file, &size) ||
+        length > size.QuadPart - offset || !SetFilePointerEx(file, pos, NULL, FILE_BEGIN)) return FALSE;
+    HANDLE out = CreateFileW(dest, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) return FALSE;
+    const DWORD block = 1024 * 1024;
+    BYTE *buf = HeapAlloc(GetProcessHeap(), 0, block);
+    while (buf && length > 0) {
+        DWORD want = length < block ? (DWORD)length : block, got, written;
+        if (!ReadFile(file, buf, want, &got, NULL) || got != want ||
+            !WriteFile(out, buf, got, &written, NULL) || written != got) break;
+        length -= written;
+    }
+    if (buf) HeapFree(GetProcessHeap(), 0, buf);
+    BOOL closed = CloseHandle(out);
+    if (closed && length == 0) return TRUE;
+    DeleteFileW(dest);
+    return FALSE;
 }
 
 // Only a byte-for-byte known image may be changed by EnableLargeAddressCopy.

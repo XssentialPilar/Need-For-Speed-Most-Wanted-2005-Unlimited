@@ -42,6 +42,7 @@ MovieClock::time_point hevcStart, hevcLastDraw;
 HevcRequest currentHevcMovie;
 
 std::wstring HevcDirectory() {
+    if (pureConsoleResources) return {};
     wchar_t path[MAX_PATH]{};
     const DWORD size = GetModuleFileNameW(engine, path, MAX_PATH);
     auto* slash = size && size < MAX_PATH ? std::wcsrchr(path, L'\\') : nullptr;

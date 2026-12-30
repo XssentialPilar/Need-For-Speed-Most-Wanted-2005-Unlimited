@@ -1,54 +1,33 @@
-﻿Need for Speed Most Wanted (2005)  ·  Unlimited 1.1.1
-Téléchargement et installation
+﻿Need for Speed Most Wanted (2005)  ·  Windows PC 1.3
+Unlimited Manager 1.1.2  /  Téléchargement et installation
 
-Le jeu original pour Windows en version 1.3 doit déjà être installé. Si vous
-souhaitez les bonus de la Full Edition, lisez d’abord la dernière section.
+01   Unlimited Manager   ·   262.2 MB
+Unlimited-Manager-1.1.2.exe
+Pour installer, réparer ou ajouter des ressources, ouvrez DOWNLOAD.url. Seuls les
+fichiers essentiels sont sélectionnés par défaut. Aucun ZIP n’est requis.
 
-Standard Edition 1.1.1  ·  GitHub  ·  1,09 Go
-─────────────────────────────────────────────
+02   Core Update   ·   3.5 MB
+Unlimited-Core-Update-1.1.2.exe
+Sur une installation officielle 1.1.0 ou 1.1.1, CORE-UPDATE.url met à jour uniquement
+d3d9.dll. Une copie est conservée. Si le fichier est inconnu, la mise à jour s’arrête.
+Choisissez un seul EXE.
 
-1. Ouvrez DOWNLOAD.url et téléchargez le programme d’installation de Standard pour
-   installer ou mettre à jour Unlimited.
-   NFSMW-Unlimited-Standard-Setup.exe
+SHA-256   /   PowerShell
+Comparez le SHA-256 du téléchargement avec celui de SHA256-GITHUB.url. En cas de
+différence, téléchargez le fichier à nouveau.
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Manager-1.1.2.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Core-Update-1.1.2.exe'
 
-2. Ouvrez PowerShell dans le dossier de téléchargement. Comparez le résultat de la
-   commande à la ligne de l’EXE dans SHA256SUMS.txt (SHA256-GITHUB.url). En cas de
-   différence, téléchargez à nouveau le fichier avant de l’installer.
+PC 1.3   /   speed.exe
+Fermez le jeu, faites une copie de vos sauvegardes et choisissez le dossier contenant
+speed.exe. Pour ajouter des ressources, placez le ZIP d’origine à côté du Manager ou
+parcourez les dossiers. Ne choisissez qu’un ZIP. Les deux archives sont distribuées
+séparément.
 
-   PowerShell  ·  SHA-256
-   (Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Standard-Setup.exe').Hash
+  • Fichiers essentiels seuls
+  • Pure 360 Package.zip
+  • Xtreme Package.zip
 
-3. Fermez le jeu et sauvegardez vos parties. Lancez l’EXE de Standard et
-   sélectionnez le dossier du jeu qui contient speed.exe. Laissez le champ des
-   vidéos vide pour conserver les vidéos actuelles.
-
-4. Lancez le jeu avec votre raccourci habituel. Pour utiliser le moteur de rendu
-   Xbox 360, sélectionnez DirectX 9, activez les effets Xbox 360 dans les options
-   vidéo, puis relancez le jeu.
-
-DOWNLOAD.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe
-
-SHA256-GITHUB.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt
-
-Full Edition 1.1.0  ·  Contenu facultatif  ·  Google Drive  ·  14,22 Go
-───────────────────────────────────────────────────────────────────────
-
-Cette édition antérieure comprend les textures 8K, les véhicules remastérisés, la
-bande originale Xbox 360 et 32 scènes en 4K. Si Full est déjà installée, installez
-uniquement Standard.
-
-Téléchargez les deux fichiers via FULL.url et conservez-les dans le même dossier
-sans les renommer. Comparez les deux résultats aux valeurs de SHA256-FULL.url. Si
-les deux correspondent, lancez d’abord l’EXE de Full, puis installez Standard 1.1.1
-dans le même dossier du jeu.
-
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup.exe').Hash
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\NFSMW-Unlimited-Setup-1.bin').Hash
-
-FULL.url
-https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link
-
-SHA256-FULL.url
-https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/blob/main/docs/checksums/v1.1.0-full.txt
+En écran partagé, la direction réagit dès la pression puis tourne progressivement. Pure
+360 inclut graphismes et routes Xbox, menus HD, musique, moteurs, vidéos VP6 et
+véhicules remastérisés. Xtreme ajoute vidéos 4K et textures 4K/8K.

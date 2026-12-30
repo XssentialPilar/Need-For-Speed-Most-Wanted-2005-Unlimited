@@ -20,6 +20,6 @@ The first command checks case-sensitive paths in source includes, build scripts 
 | [User interface](ui/) | [Artwork](ui/test_frontend_artwork.cpp), [menu layout](ui/test_frontend_layout.cpp) and [language selection](ui/test_language_chevrons.cpp) |
 | [Renderer](renderer/) | [Presentation](renderer/presentation/), [native startup](renderer/native/), [legacy effects](renderer/legacy/), [materials](renderer/materials/), [lighting](renderer/lighting/), [optics](renderer/optics/) and [scene composition](renderer/scene/). Follow the [renderer guide](../docs/renderer/README.md) for working directories and GPU requirements. |
 | [Installer fixtures](installer/) | [Wizard previews](preview_installer.ps1), [progress meter](test_studio_meter.ps1), [asset import](verify_asset_import.py), [game detection](verify_game_layout.py) and [publication rollback](test_installer_publication.ps1) |
-| Packages | [Standard 1.1.1](verify_standard_111.py), [1.1.0](verify_release_110.py) and [compatibility](verify_compatibility.py) |
+| Packages | [Manager and Core Update 1.1.2](verify_manager.py), [Standard 1.1.1](verify_standard_111.py), [1.1.0](verify_release_110.py) and [compatibility](verify_compatibility.py) |
 
 Use a disposable game copy for installation and gameplay checks. The [pre-release checklist](../docs/compatibility-tests.md#in-game-checks-before-release) covers the measurements that need a running game.

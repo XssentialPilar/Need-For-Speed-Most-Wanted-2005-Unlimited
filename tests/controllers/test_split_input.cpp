@@ -19,6 +19,10 @@ struct { int p2pad = 1, stickDeadzone = -1, triggerThreshold = -1; } cfg;
 static wchar_t g_ctlIni[MAX_PATH], g_ctlUserIni[MAX_PATH];
 static bool keys[256], focused = true, split = true, connected = true;
 static pad_precision::Raw inputs[4]{};
+static WORD buttons[4]{};
+static LONGLONG micros;
+static BOOL ClockTicks(LARGE_INTEGER* value) { value->QuadPart = micros; return TRUE; }
+static BOOL ClockRate(LARGE_INTEGER* value) { value->QuadPart = 1000000; return TRUE; }
 static bool SplitRaceSetup() { return split; }
 static void Log(const char*, ...) {}
 static DWORD TestWindowThread(HWND, DWORD* id) {
@@ -27,13 +31,18 @@ static DWORD TestWindowThread(HWND, DWORD* id) {
 }
 static SHORT GetAsyncKeyState(int vk) { return keys[vk] ? -32768 : 0; }
 static float Axis(SHORT, int, int) { return 0; } // Menu navigation only.
-static DWORD ReadGamepad(unsigned pad, XINPUT_STATE*, bool*, pad_precision::Raw* raw) {
+static DWORD ReadGamepad(unsigned pad, XINPUT_STATE* state, bool*, pad_precision::Raw* raw) {
     assert(pad < 4);
+    state->Gamepad.wButtons = buttons[pad];
     *raw = inputs[pad];
     return connected ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
 }
 #define GetWindowThreadProcessId TestWindowThread
+#define QueryPerformanceCounter ClockTicks
+#define QueryPerformanceFrequency ClockRate
 #include "../../third-party/split-screen/p2input.inc"
+#undef QueryPerformanceFrequency
+#undef QueryPerformanceCounter
 #undef GetWindowThreadProcessId
 }
 
@@ -52,11 +61,11 @@ int main() {
             auto& d = players[pl];
             const int from = 2 + pl % 2, to = 5 - from;
             Dev_Poll(&d, nullptr);
-            assert(d.cur[0] == 1 && d.cur[from] == 1 && !d.cur[to]);
+            assert(d.cur[0] == 1 && d.cur[from] == 0.18f && !d.cur[to]);
             keys[g_keyBind[pl][from]] = false;
             keys[g_keyBind[pl][to]] = true;
             Dev_Poll(&d, nullptr);
-            assert(d.prev[from] == 1 && !d.cur[from] && d.cur[to] == 1);
+            assert(d.prev[from] == 0.18f && !d.cur[from] && d.cur[to] == 0.18f);
             keys[g_keyBind[pl][from]] = true;
             Dev_Poll(&d, nullptr);
             assert(!d.cur[2] && !d.cur[3]);
@@ -68,6 +77,7 @@ int main() {
         // stay active. Vary the number of polls per hold, including a single poll.
         for (int hold : {1, 2, 3, 10, 15, 20, 30, 60}) {
             for (int tick = 0; tick < 4 * hold; ++tick) {
+                micros += 16667;
                 for (int pl = 0; pl < count; ++pl) {
                     const int phase = (pl + tick / hold) % 4;
                     keys[g_keyBind[pl][0]] = phase < 2;
@@ -80,7 +90,8 @@ int main() {
                     auto& d = players[pl];
                     Dev_Poll(&d, nullptr);
                     assert(d.cur[0] == (phase < 2) && d.cur[1] == (phase == 2));
-                    assert(d.cur[2] == (phase == 0) && d.cur[3] == (phase == 1));
+                    assert((d.cur[2] > 0) == (phase == 0) && (d.cur[3] > 0) == (phase == 1));
+                    if (phase < 2 && tick % hold == 0) assert(d.cur[2 + phase] == 0.18f);
                 }
             }
         }
@@ -88,9 +99,29 @@ int main() {
     }
     g_keyBind[0][2] = 'Z';
     keys['Z'] = true;
+    for (int fps : {30, 60, 120, 144, 240}) {
+        g_turn[0] = {};
+        float last = 0;
+        for (int i = 0; i <= fps; ++i) {
+            micros = 1000000LL * i / fps;
+            Dev_Poll(players, nullptr);
+            const float v = players[0].cur[2];
+            assert(v >= last && v <= 1 && !players[0].cur[3]);
+            if (micros < 160000) assert(v < 1);
+            else assert(v == 1);
+            if (!i) assert(v == 0.18f);
+            Dev_Poll(players, nullptr);
+            assert(players[0].cur[2] == v);
+            last = v;
+        }
+        keys['Z'] = false;
+        Dev_Poll(players, nullptr);
+        assert(!players[0].cur[2]);
+        keys['Z'] = true;
+    }
     for (bool* block : {&focused, &split, &g_inputBlocked}) {
         Dev_Poll(players, nullptr);
-        assert(players[0].cur[2] == 1);
+        assert(players[0].cur[2] == 0.18f);
         *block = !*block;
         Dev_Poll(players, nullptr);
         assert(!players[0].cur[2]);
@@ -109,6 +140,14 @@ int main() {
             assert(d.cur[2] == pad_precision::Direction(solo, false, 0, true));
             assert(d.cur[3] == pad_precision::Direction(solo, false, 0, false));
         }
+        g_padBind[pl][2] = PI_DLEFT;
+        g_padBind[pl][3] = PI_DRIGHT;
+        buttons[pl] = XINPUT_GAMEPAD_DPAD_RIGHT;
+        Dev_Poll(&d, nullptr);
+        assert(d.cur[3] == 0.18f);
+        micros += 200000;
+        Dev_Poll(&d, nullptr);
+        assert(d.cur[3] == 1.f);
         connected = false;
         Dev_Poll(&d, nullptr);
         for (float channel : d.cur) assert(channel == 0);

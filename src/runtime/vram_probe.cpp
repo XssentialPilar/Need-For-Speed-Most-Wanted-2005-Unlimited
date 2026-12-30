@@ -437,6 +437,10 @@ bool InstallUncappedTiming(unsigned rate) {
     return true;
 }
 
+// Manager records the chosen resource set independently from player settings.
+// A previous Standard installation may still contain 4K films and road maps.
+bool pureConsoleResources = false;
+
 bool LocateSettings() {
     if (settingsPath[0]) return true;
     const DWORD count = GetModuleFileNameW(engine, settingsPath, MAX_PATH);
@@ -450,6 +454,8 @@ bool LocateSettings() {
         settingsPath[0] = 0;
         return false;
     }
+    const std::wstring profile = std::wstring(settingsPath, name + 1) + L"UnlimitedCommunity\\Resources.ini";
+    pureConsoleResources = GetPrivateProfileIntW(L"Resources", L"Pure360", 0, profile.c_str()) == 1;
     wcscpy(name + 1, settingsName);
     return true;
 }

@@ -10,10 +10,10 @@ import struct
 MUSIC_FORMAT = (136148, 653261696)
 
 
-def check_music(console, stock):
+def check_music(console, stock, prefix="MW_Music"):
     retail = (stock / "MW_Music.mpf").read_bytes()
-    index = (console / "MW_Music.mpf").read_bytes()
-    stream_path = console / "MW_Music.mus"
+    index = (console / (prefix + ".mpf")).read_bytes()
+    stream_path = console / (prefix + ".mus")
     index_size, stream_size = MUSIC_FORMAT
     if (len(retail) != index_size or len(index) != index_size or
             not index.startswith(b"xDFP") or stream_path.stat().st_size != stream_size):

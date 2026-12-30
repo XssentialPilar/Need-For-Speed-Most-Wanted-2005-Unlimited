@@ -152,12 +152,39 @@ static void SaveBindings() {
 static bool g_inputBlocked = false;     // set while one of our menus is open
 static int g_lastPadState[MAX_PLAYERS] = { -1, -1, -1, -1 };
 
-// Deliver digital actions on the current poll. The game handles the car's
-// steering response. A second time-based ramp here delays taps and reversals.
+// Our split devices send axes, even when the binding is a key. A tap should
+// request a small deflection immediately. Never write a steering angle or
+// compensate for the car's handling, upgrades, speed or setup here.
+struct DigitalTurn {
+    int side;
+    int device;
+    double pressed;
+};
+static DigitalTurn g_turn[MAX_PLAYERS]{};
+
+static double SteeringTime() {
+    LARGE_INTEGER count, frequency;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&frequency);
+    return static_cast<double>(count.QuadPart) / frequency.QuadPart;
+}
+
+static void ShapeTurn(int pl, int device, float* c, double now) {
+    auto& turn = g_turn[pl];
+    const int side = c[2] ? 2 : 3;
+    if (c[2] && c[3]) c[2] = c[3] = 0.f;
+    if (!c[side]) { turn = {}; return; }
+    if (turn.side != side || turn.device != device || now < turn.pressed)
+        turn = {side, device, now};
+    // No release tail and no wait for the previous side on countersteer.
+    const double t = (now - turn.pressed) / 0.160;
+    c[side] = t >= 1.0 ? 1.f : static_cast<float>(0.18 + 0.82 * t * (0.65 + 0.35 * t));
+}
+
 static void ReadKeyboardActions(int pl, float* channels) {
     for (int i = 0; i < NUM_BIND; ++i)
         channels[kActions[i].channel] = KeyDown(g_keyBind[pl][i]) ? 1.f : 0.f;
-    if (channels[2] && channels[3]) channels[2] = channels[3] = 0.f;
+    ShapeTurn(pl, -1, channels, SteeringTime());
     if (pl == 0) channels[23] = KeyDown(VK_RETURN) ? 1.f : 0.f; // skip the shared intro
 }
 
@@ -165,7 +192,10 @@ static void FASTCALL Dev_Poll(P2Device* self, void*) {
     int pl = self->player;
     memcpy(self->prev, self->cur, sizeof(float) * G::NUM_GAME_ACTIONS);
     memset(self->cur, 0, sizeof(float) * G::NUM_GAME_ACTIONS);
-    if (g_inputBlocked || !SplitRaceSetup() || !GameHasFocus()) return;
+    if (g_inputBlocked || !SplitRaceSetup() || !GameHasFocus()) {
+        g_turn[pl] = {};
+        return;
+    }
     float* c = self->cur;
     int dev = g_dev[pl];
     auto mx = [](float a, float b) { return a > b ? a : b; };
@@ -180,7 +210,7 @@ static void FASTCALL Dev_Poll(P2Device* self, void*) {
     DWORD r = ReadGamepad(dev, &st, nullptr, &raw);
     int connected = (r == ERROR_SUCCESS);
     if (connected != g_lastPadState[pl]) { Log("Player %d controller (SDL %d) %s", pl + 1, dev, connected ? "connected" : "NOT connected"); g_lastPadState[pl] = connected; }
-    if (!connected) return;
+    if (!connected) { g_turn[pl] = {}; return; }
     const XINPUT_GAMEPAD& p = st.Gamepad;
     auto options = pad_precision::settings;
     // Preserve explicit thresholds from older split-screen configurations.
@@ -190,6 +220,10 @@ static void FASTCALL Dev_Poll(P2Device* self, void*) {
         options.leftTrigger = options.rightTrigger = std::min(254,cfg.triggerThreshold)/255.f;
     const auto axes = pad_precision::Filter(raw, options);
     for (int i = 0; i < NUM_BIND; i++) c[kActions[i].channel] = mx(c[kActions[i].channel], PadValue(p, g_padBind[pl][i], axes));
+    if (g_padBind[pl][2] <= PI_DRIGHT && g_padBind[pl][3] <= PI_DRIGHT)
+        ShapeTurn(pl, dev, c, SteeringTime());
+    else
+        g_turn[pl] = {}; // Analog bindings keep the solo game's full range.
     auto B = [&](WORD m) { return (p.wButtons & m) ? 1.f : 0.f; };
     c[10] = B(XINPUT_GAMEPAD_DPAD_UP);
     c[11] = B(XINPUT_GAMEPAD_DPAD_DOWN);

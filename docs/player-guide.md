@@ -1,65 +1,47 @@
-# Player guide
-
-Unlimited is a community patch for **Need for Speed Most Wanted (2005) for Windows, PC version 1.3**. You need the installed game. The graphics improvements draw on the Xbox 360 edition.
+# Unlimited player guide
 
 ## Choose a download
 
-| Edition | What to download |
-| --- | --- |
-| [Standard Edition 1.1.1 on GitHub](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe) | One EXE for a new installation or an update. Includes the runtime, controller support, local split screen, HD interface, Xbox 360 graphics and engine sounds, DISCX and a Spanish EA opening for compatible installations. [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt) |
-| [Full Edition 1.1.0 on Google Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) | Both the EXE and BIN, 14.22 GB in total. Includes the 1.1.0 runtime, 8K textures, the Xbox 360 soundtrack, 4K cinematics and 209 vehicle files. [Full checksums](checksums/v1.1.0-full.txt) |
+[Unlimited Manager 1.1.2](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) installs the essentials or adds one optional resource pack to **Most Wanted (2005) for Windows, PC 1.3**. The game must already be installed.
 
-The [download and installation guide in 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Download-Guide.zip) is an optional ZIP. You can also [choose a language online](installation/README.md).
+[Core Update 1.1.2](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Core-Update-1.1.2.exe) applies the steering fix to a recognized official 1.1.0 or 1.1.1 runtime. It backs up `d3d9.dll` as `d3d9.<hash prefix>.bak` and replaces only the DLL. Use this route to keep existing resource files and settings. If the runtime is already current, there is nothing to replace. If a third-party DLL is detected, the update stops.
 
-**Previous releases.** Standard replaces Compact. The [1.1.0 Console Update](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0) was for existing installations with the Xbox 360 texture bank. Skip it when installing Standard.
-
-## Standard Edition 1.1.1
-
-Keyboard steering in split screen now responds on the first input sample. The tachometer uses a scale suited to each car and shows actual engine RPM, including idle. Setup checks whether it can install the complete HD interface before replacing any part of it. [What was tested](verification-1.1.1.md)
-
-If you already have Full Edition 1.1.0, you can run Standard on the same compatible installation to update the runtime. Standard keeps the existing Full texture bank, soundtrack and vehicle remaster. To get both the Full assets and the newer runtime on a fresh installation, install Full first, then Standard. Leave the optional cutscene field empty to avoid importing replacement videos.
+[Guides in 12 languages](installation/README.md) · [Release checksums](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt)
 
 ## Install or update
 
-1. Close the game. Back up `Documents\NFS Most Wanted` and, if present, `Documents\Unlimited Save Recovery`. If you use mods, also back up your game folder.
-2. [Check the downloaded files](#verify-the-files-in-powershell) against the manifest for your edition. Run the EXE. The following steps describe Standard.
-3. Select your language. **What’s new** on the welcome page summarizes the changes. Under **Game folder**, select the folder containing `speed.exe` and choose **Check folder**.
-4. On **Options**, leave **Install the HD HUD if the game files are compatible** selected to try the HD interface. Clear it to keep your existing HUD. Under **Optional cutscenes**, leave the field blank or browse to a folder of [compatible VP6 files](#textures-language-and-cutscenes).
-5. Review **Summary** and choose **Install**. Read the final page for any skipped content. After a successful installation, **Open folder** takes you to the game directory.
-6. Start `speed.exe` or use your usual shortcut. To use the Xbox 360 renderer, select DirectX 9 and enable **Xbox 360 effects** in Video. Restart after changing the presentation API, console effects, texture quality or audio output.
+1. Close the game. Back up your saves and any customized game files. Verify your download before running it.
+2. For Core Update, choose the folder containing `speed.exe` and finish. For the Manager, continue below.
+3. To install essentials, run the Manager on its own. To add resources, place `Pure 360 Package.zip` or `Xtreme Package.zip` beside the Manager. Leave the original filenames and contents intact. You can also select an archive elsewhere with **Browse**.
+4. Select the game folder and review the resource choice. **Essentials only** stays selected until you choose a package. You can install one ZIP at a time. Xtreme already contains the Pure files.
+5. Leave room for staging and backups. Wait for the final checks to finish. Keep `UnlimitedCommunity\BeforeUnlimited` for recovery. Existing settings are preserved.
 
-Setup keeps your existing `NFSMW-Unlimited.ini` and user music. It stores backups of supported replacements under `UnlimitedCommunity\BeforeUnlimited`. On 64-bit Windows, Setup can enable Large Address Aware on the recognized original executable after backing it up. This gives the 32-bit game up to 4 GB of virtual address space.
+On 64-bit Windows the Manager can enable Large Address Aware on a recognized original executable after checking its backup. Other compatible executables retain their existing setting.
+
+### Resource profiles
+
+**Pure 360** adds the console track, EA TRAX, VP6 cinematics, 209 remastered vehicle files and the 295-file HD interface. **Xtreme** adds the high-resolution texture and road banks plus 4K HEVC companions. Both ZIPs are distributed separately. [Compare the contents](../README.md#choose-your-resources).
+
+For a new installation, Pure starts with High textures and Xtreme with Ultra. Both select Xbox 360 effects and track rendering under DirectX 9. Check these options manually when keeping an existing INI. To use the PC track if a race fails to load, set `X360Track=0` under `[Graphics]` in `NFSMW-Unlimited.ini` and restart.
+
+Pure skips older remastered roads and HEVC movies. If the 8K texture bank is already present, use a separate clean PC 1.3 folder for Pure. Installing essentials on top of a previous pack does not uninstall the pack.
 
 ### Verify the files in PowerShell
 
-Open PowerShell in the download folder and run the command for your edition.
+Run the command for your EXE in the download folder. Compare the result with the matching line in [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt). If it differs, download that file again before running it.
 
 ```powershell
-# Standard Edition 1.1.1
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Standard-Setup.exe' -Algorithm SHA256
-
-# Full Edition 1.1.0
-Get-FileHash -LiteralPath '.\NFSMW-Unlimited-Setup.exe', '.\NFSMW-Unlimited-Setup-1.bin' -Algorithm SHA256
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Manager-1.1.2.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Unlimited-Core-Update-1.1.2.exe'
 ```
-
-Compare each hash with the matching filename in the [Standard manifest](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt) or the [Full manifest](checksums/v1.1.0-full.txt). If a value differs, download that file again and verify it before running Setup.
 
 ### If Setup reports a problem
 
-- **Text is hard to read.** Start Standard Setup with `/NOSTYLE` to use the system style and a text heading. The installation options stay the same.
+- **ZIP rejected.** Check that the full archive finished downloading. A renamed file may require Browse. Repacking the ZIP changes its checksum. Use the matching resource archive or choose essentials.
+- **Interface or vehicle files kept.** A conflicting file can cause the entire group to be skipped to avoid a partial replacement. Check the log before retrying.
+- **Text is hard to read.** Launch the Manager with `/NOSTYLE` to use the system theme.
 - **Game folder rejected.** Close any running copy of the game. Check that Setup can read `speed.exe`, the `TRACKS` directory and either `GLOBAL\GLOBALB.BUN` or `GLOBAL\GlobalB.lzc`. If another mod changed the executable, try a clean PC 1.3 installation. Some executable variants remain incompatible.
-- **HD interface skipped.** If a file is missing, modified or protected, Setup keeps the entire existing HUD. Other compatible components can still install. To keep your HUD deliberately, clear the HD option or start Setup with `/MERGETASKS=!hdhud`.
 - **Optional content skipped or installation incomplete.** Run Setup again with `/LOG="C:\Temp\Unlimited.log"` after creating `C:\Temp`. Check the log for the affected path, available space and file access. If the installer reports an incomplete installation, resolve the error before playing. [Reporting a problem](#save-recovery-and-problem-reports)
-
-### Installing Full from Google Drive
-
-Keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` in the same folder with their original names. If Drive supplies ZIP archives, extract them first. Run only the EXE. If Setup asks for a disk, confirm that the BIN finished downloading and matches the 1.1.0 EXE.
-
-Full installs its assets in one pass. It backs up supported vehicle archives and keeps the existing vehicle set if an archive is missing or modified. If Setup skips the vehicle pack, check the log for the affected file.
-
-### Checking cinematics and audio
-
-Full Edition includes 32 distinct HEVC scenes at 3840 × 2160 and 30 FPS. The 69 localized names let the game match scenes to the original movie files. English and Spanish voices depend on the matching files already present in `MOVIES`. Keep `MOVIES_HD` and `MOVIES_HEVC` alongside it. Changing the interface language alone cannot add a missing dub.
 
 ## Controller setup
 
@@ -79,7 +61,7 @@ In **Quick Race**, select **Custom Race** for one player or use the dedicated sp
 
 With three players, two views appear on top and one below, with one AI opponent. Four players use four quadrants. Tollbooth events support one player. Split-screen Quick Race and Custom Race disable police and Speedbreaker.
 
-**If steering feels heavy**, try the same car, track and frame limit in solo and split screen. Version 1.1.1 removes the extra delay that gradually applied keyboard steering in split screen. The game's own handling still affects how quickly a car turns. If a key stops registering only while several players hold other keys, try different combinations in **Local controls**. Some keyboards cannot register every combination.
+**Digital steering in split screen** starts at 18% and reaches full input after 160 ms. A release clears the input immediately. Analog steering keeps its normal travel. Compare the same car, track and frame limit when checking a tuning change. If a key stops registering only while several players hold other keys, try different combinations in **Local controls**. Some keyboards cannot register every combination.
 
 If frame times rise with more players, lower **Video → Advanced → Advanced effects → Resolution scale** one step and repeat the race. The scale affects each pane's scene while the HUD stays at display resolution. Both editions include the Xbox 360 world renderer and its DirectX 9 shader profiles. [Xbox 360 settings](xbox-360-integration.md)
 
@@ -128,10 +110,10 @@ Composer=My Composer
 
 ## Textures, language and cutscenes
 
-- In **Video → Advanced → Advanced effects → Textures**, choose **Very Low** (256 px), **Low** (512 px), **Medium** (1024 px), **High** (2048 px), **Very High** (4096 px), **Ultra** (8192 px), or **Original** (default), then restart. These values are upper limits. Standard offers the same settings as Full but can only use the installed assets. The 8K texture bank comes with Full. Unlimited chooses smaller mip levels or uses the original resource when memory runs low. [Asset details](xbox-360-integration.md)
+- In **Video → Advanced → Advanced effects → Textures**, choose **Very Low** (256 px), **Low** (512 px), **Medium** (1024 px), **High** (2048 px), **Very High** (4096 px), **Ultra** (8192 px), or **Original**. Restart the game. The setting limits the size of installed textures. The remastered 8K bank is exclusive to Xtreme.
 - Open **Options → Languages** to select an installed language and toggle subtitles. Confirm to reload the interface language in the current session. The patch saves subtitle preferences per language. Spoken cutscene audio comes from the installed movies.
-- Standard can import compatible 576p, 720p or 1080p VP6 movies. Select their folder in Setup or pass `/HDMOVIES="C:\Games\HD Movies"`. Each replacement needs a matching original filename in `MOVIES`. Setup checks the filename, frame rate and packet structure before copying to `MOVIES_HD`. Full already includes localized NTSC VP6 files.
-- Standard includes a 720p VP6 and a 4K HEVC version of the EA opening for installations with `MOVIES\ealogo_spanish_pal.vp6`. Setup can skip the 4K companion if the existing VP6 has different timing. Playback uses the localized VP6 for audio and falls back to VP6 video when HEVC is unavailable. The remastered cinematics display as flat 2D images. [Cutscene requirements](xbox-360-integration.md#full-hd-cutscenes) · [HEVC playback](build.md#hevc-cinematics)
+- Both resource packs include 69 localized VP6 destinations across 32 scenes. The Manager uses only filenames matching originals in the game movie directory.
+- Xtreme pairs these scenes with 4K HEVC video. Playback keeps localized VP6 audio and falls back to VP6 video when needed. [Cutscene requirements](xbox-360-integration.md#full-hd-cutscenes)
 - Controller vibration defaults to on when the driver exposes compatible motors. Set `Vibration=0` under `[Controller]` in `NFSMW-Unlimited.ini` to disable it. [Controller support](../third-party/controllers/README.md)
 
 ## Save recovery and problem reports

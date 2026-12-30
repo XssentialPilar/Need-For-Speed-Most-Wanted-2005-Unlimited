@@ -1,4 +1,6 @@
 EXPORTS
+    OpenResourcePackage=OpenResourcePackage@20
+    CopyResourceSlice=CopyResourceSlice@24
     RenderStudioMeter=RenderStudioMeter@16
     VerifyGameDirectory=VerifyGameDirectory@4
     VerifyReplacementMovie=VerifyReplacementMovie@8

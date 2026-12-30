@@ -4,6 +4,9 @@ type
     Relative: string;
     BeforeHash: string;
     AfterHash: string;
+    #ifdef ManagerBuild
+    PackageOffset, PackageSize: Int64;
+    #endif
   end;
 
 const
@@ -391,6 +394,10 @@ end;
 
 { Account for new files, rollback snapshots and only the original backups
   that are not yet on disk. Inno's own size estimate covers [Files] only. }
+#ifdef ManagerBuild
+#include "..\manager\Import.iss"
+#endif
+
 function AssetStageBytes(GameRoot: string): Int64;
 var
   I: Integer;
@@ -398,6 +405,10 @@ var
 begin
   Result := 0;
   for I := 0 to GetArrayLength(Assets) - 1 do begin
+    #ifdef ManagerBuild
+    if Assets[I].PackageSize > 0 then Size := Assets[I].PackageSize
+    else
+    #endif
     if not FileSize64(Assets[I].Source, Size) then begin
       Result := -1;
       Exit;
@@ -419,6 +430,9 @@ procedure ApplyAssetBudget(Required, Available: Int64);
 begin
   Log('Optional staging bytes required: ' + IntToStr(Required) + ', available: ' + IntToStr(Available));
   if Required <= Available then Exit;
+  #ifdef ManagerBuild
+  if not UseBuiltInGraphics then RaiseException(CustomMessage('PackSpace'));
+  #endif
   PreserveAsset('Insufficient space for optional files and their backups. Kept local files:', Assets[0].Relative);
   SetArrayLength(Assets, 0);
   ConsoleEngineAssets := 0;
@@ -441,6 +455,9 @@ end;
 
 function PrepareAssetImport: string;
 var
+  #ifdef ManagerBuild
+  Required, Available, Total: Int64;
+  #endif
   GameRoot: string;
 begin
   SetArrayLength(Assets, 0);
@@ -449,6 +466,9 @@ begin
   Result := '';
   GameRoot := AddBackslash(WizardDirValue);
   try
+    #ifdef ManagerBuild
+    Result := PreparePackage(GameRoot);
+    #else
     #ifdef EmbeddedHudPayload
     if WizardIsTaskSelected('hdhud') then
       Result := PrepareHudImport('', GameRoot)
@@ -462,8 +482,20 @@ begin
     if (Result = '') and (Trim(AssetEdits[1].Text) <> '') then
       Result := PrepareMovieImport(Trim(AssetEdits[1].Text), GameRoot);
     #endif
+    #endif
     #ifdef EmbeddedConsolePack
+    #ifdef ManagerBuild
+    if (Result = '') and UseBuiltInGraphics then PrepareConsoleEngineImport(GameRoot);
+    #else
     if Result = '' then PrepareConsoleEngineImport(GameRoot);
+    #endif
+    #endif
+    #ifdef ManagerBuild
+    if (Result = '') and not UseBuiltInGraphics then begin
+      Required := AssetStageBytes(GameRoot);
+      if (Required < 0) or not GetSpaceOnDisk64(GameRoot, Available, Total) or
+          (Required + Int64(500000000) > Available) then Result := CustomMessage('PackSpace');
+    end else
     #endif
     if Result = '' then CheckAssetSpace(GameRoot);
   except
@@ -541,6 +573,13 @@ begin
         Status.SetText(SetupMessage(msgWizardPreparing), Assets[I].Relative);
         Target := GameRoot + Assets[I].Relative;
         Temporary := AddBackslash(Stage) + IntToStr(I) + '.new';
+        #ifdef ManagerBuild
+        if Assets[I].PackageSize > 0 then begin
+          if (CopyResourceSlice(PackageHandle, Temporary, Assets[I].PackageOffset, Assets[I].PackageSize) = 0) or
+             (AssetDigest(Temporary) <> Assets[I].AfterHash) then
+            RaiseException(FmtMessage(CustomMessage('AssetConflict'), [Assets[I].Relative]));
+        end else
+        #endif
         if not StageAsset(Assets[I].Source, Temporary, Assets[I].AfterHash) then
           RaiseException(FmtMessage(CustomMessage('AssetConflict'), [Assets[I].Relative]));
         ConfirmStagedBytes(Status, Temporary, Staged, StageTotal);
@@ -566,6 +605,10 @@ begin
         if I = 0 then Status.SetProgress(0, Count);
         Target := GameRoot + Assets[I].Relative;
         Temporary := AddBackslash(Stage) + IntToStr(I) + '.new';
+        #ifdef ManagerBuild
+        if not ResourcePathSafe(GameRoot, Assets[I].Relative) then
+          RaiseException(FmtMessage(CustomMessage('AssetConflict'), [Assets[I].Relative]));
+        #endif
         Flags := ReplaceAndFlush;
         if Assets[I].BeforeHash = '' then begin
           { A new movie must never overwrite a file created after preflight. }
@@ -580,7 +623,11 @@ begin
         Applied := Applied + 1;
         Status.SetProgress(Applied, Count);
       end;
+      #ifdef ManagerBuild
+      Log('Verified package assets installed: ' + IntToStr(Applied - ConsoleEngineAssets));
+      #else
       Log('Verified HD assets installed: ' + IntToStr(Applied - ConsoleEngineAssets));
+      #endif
       if ConsoleEngineAssets > 0 then
         Log('Verified console engine sounds installed: ' + IntToStr(ConsoleEngineAssets));
     except
@@ -695,9 +742,16 @@ begin
   if Step = ssPostInstall then
     try
       ApplyAssetImport;
+      #ifdef ManagerBuild
+      ReleasePackage;
+      #endif
       EnableLargeAddressMode;
       #ifdef StandardBuild
+      #ifdef ManagerBuild
+      if UseBuiltInGraphics then InstallConsoleTrack;
+      #else
       InstallConsoleTrack;
+      #endif
       if not WizardSilent then CompleteTransfer;
       #endif
     except

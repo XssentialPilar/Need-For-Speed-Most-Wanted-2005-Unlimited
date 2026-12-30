@@ -1,47 +1,42 @@
 # Need for Speed Most Wanted 2005 Unlimited
 
-[![Need for Speed Most Wanted Unlimited • Standard Edition 1.1.1](docs/images/v1.1.1/rockport.jpg)](docs/images/v1.1.1/README.md)
+[![Most Wanted Unlimited · Unlimited Manager 1.1.2](docs/images/v1.1.2/rockport.jpg)](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.2)
 
-[**Download Standard Edition 1.1.1**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe) · [SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt) · [Release notes](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.1) · [Player guide](docs/player-guide.md) · [Gallery](docs/images/v1.1.1/README.md)
+Race through Rockport with up to three friends on one PC. Bring Xbox 360 lighting to the streets, play your library through DISCX and adjust 3D resolution independently of the HUD. Unlimited is an unofficial patch by **XssentialPilar** for **Need for Speed Most Wanted (2005), Windows PC 1.3**. The game must already be installed.
 
-Race three friends through Rockport on one PC. Play your own music through the game's sound system, turn on Xbox 360 lighting and keep the instruments sharp even when you lower the 3D resolution.
+## Download 1.1.2
 
-Unlimited is an unofficial patch by **XssentialPilar** for **Need for Speed Most Wanted (2005), PC 1.3**. Our goal is to keep Unlimited playable on the same low-end PCs that run the original game. [Find settings for your PC](#performance-settings-for-your-pc).
+| What you need | Download | What changes |
+| --- | --- | --- |
+| First install, repair or optional resources | [**Unlimited Manager**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Manager-1.1.2.exe) · 262.2 MB | Installs the essentials by default. Works on its own. |
+| Steering fix for an official 1.1.0 or 1.1.1 installation | [**Core Update**](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Core-Update-1.1.2.exe) · 3.5 MB | Checks and backs up `d3d9.dll`, then replaces only that file. |
 
-## What's new in 1.1.1
+[Installation in 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/Unlimited-Installation-Guides-1.1.2.zip) · [SHA-256](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.2/SHA256SUMS.txt) · [Release notes](docs/releases/v1.1.2.md) · [Player guide](docs/player-guide.md)
 
-| [Startup and display resets](docs/images/v1.1.1/downtown.jpg) | [Shared keyboard steering](docs/images/v1.1.1/traffic.jpg) |
-| --- | --- |
-| [![The active resolution is retained at startup and after a reset](docs/images/v1.1.1/downtown.jpg)](docs/images/v1.1.1/downtown.jpg) | [![The first keyboard sample reaches the handling model](docs/images/v1.1.1/traffic.jpg)](docs/images/v1.1.1/traffic.jpg) |
+**Already using Unlimited?** Use Core Update for the handling correction. Settings, controls and resources stay in place. If the updater cannot identify your DLL, it stops. Check your installation before using the Manager. You only need one EXE.
 
-The startup fix addresses a garage or menu that occupied only the top-left corner of the screen. Split screen now passes the first steering input from a shared keyboard directly to the game's handling model. The tachometer now follows the engine through downshifts and idle in both solo and local races.
+## What's new on the road
 
-[All seven illustrated changes](docs/images/v1.1.1/README.md) · [What we tested](docs/verification-1.1.1.md) · [Known testing limits](docs/verification-1.1.1.md#remaining-checks)
+In 1.1.1 a short steering tap in split screen could send full lock on the first sample. In 1.1.2 a key or digital steering button starts at **18%** on the first sample and reaches full input after **160 ms** of continuous pressure. Release to clear it immediately. Reverse to start again in the other direction.
 
-## Downloads and setup
+Each player has a separate input curve. Analog sticks retain their travel. The game still determines how the car reacts through its handling, upgrades and tuning. [Input tests and limits](docs/verification-1.1.2.md)
 
-You need a compatible installation of the original PC game on Windows 7 SP1 or later with support for 32-bit applications. Close the game and back up your saves before running either installer.
+## Choose your resources
 
-| What you want | What to install |
-| --- | --- |
-| A fresh installation or an update | [Standard Edition 1.1.1](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Standard-Setup.exe) brings the runtime, controller support, local split screen, HD interface, Xbox 360 graphics, 87 engine sound replacements and DISCX together in one EXE. |
-| 8K textures, 209 remastered vehicle files, the Xbox 360 soundtrack and 32 distinct 4K cinematics | Install [Full Edition 1.1.0 from Google Drive](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) **first**, then run Standard 1.1.1 in the same game folder. If you already have Full, run only Standard. |
+Close the game, back up your saves and point Manager at the folder containing `speed.exe`. **Essentials only** is preselected, even with both archives present. For an optional pack, keep the ZIP intact beside the EXE or use **Browse**. Select **one** pack and review the summary before installation.
 
-**For Full**, download both `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` (14.22 GB total). Extract any ZIP archives, keep both files together with their original names and [check both hashes](docs/checksums/v1.1.0-full.txt). Run only the EXE. [Full installation guide](docs/player-guide.md#installing-full-from-google-drive)
+> The optional resource ZIPs will be published separately. Neither is required for the Manager or Core Update. They have no version number and contain no installer.
 
-**Standard replaces Compact.** You can skip the old Console Update. [Download the guides in 12 languages](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/NFSMW-Unlimited-Download-Guide.zip) or [read them online](docs/installation/README.md).
+| Component | Essentials | Pure 360 Package | Xtreme Package |
+| --- | :---: | :---: | :---: |
+| Split screen, controller support, DISCX and 87 engine sounds | ✓ | ✓ | ✓ |
+| Xbox 360 lighting, occlusion and 722 textures including 42 road maps | ✓ | ✓ | ✓ |
+| Xbox 360 track | From compatible PC data | Included | Included |
+| HD interface (295 files) and remastered vehicles (209 files) | — | ✓ | ✓ |
+| Console EA TRAX and localized VP6 scenes | — | ✓ | ✓ |
+| Remastered texture bank, 4K/8K roads and 4K HEVC video | — | — | ✓ |
 
-1. [Check the SHA-256 hash](docs/player-guide.md#verify-the-files-in-powershell) of the Standard installer against [SHA256SUMS.txt](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.1/SHA256SUMS.txt).
-2. Run `NFSMW-Unlimited-Standard-Setup.exe`. Select the folder containing `speed.exe` and choose **Check folder**.
-3. On **Options**, leave the HD HUD selected to install it if compatible, or clear it to keep your current interface. Leave **Optional cutscenes** blank unless you want to import compatible VP6 files.
-4. Review the summary and select **Install**. The last page reports skipped content. Start the game with your usual shortcut.
-5. For Xbox 360 lighting and shaders, choose **DirectX 9** and enable **Xbox 360 effects** in **Video**, then restart the game.
-
-![Standard Setup showing installation progress](docs/images/v1.1.1/setup.png)
-
-The progress bar tracks the transfer and reserves 100% for a successful finish. Additional checks and optional imports report their own progress. Use `/NOSTYLE` for the system appearance. Updates preserve settings, music and compatible Full assets and skip identical runtime and controller DLLs. If any of the 295 HD interface files is incompatible, Setup keeps the entire existing HUD.
-
-On 64-bit Windows, Setup can give the game up to 4 GB of virtual address space by enabling **Large Address Aware**. It only does this for the recognized original `speed.exe` after verifying a backup under `UnlimitedCommunity\BeforeUnlimited`. Other compatible executables keep their existing setting. [Compatibility rules](docs/compatibility-tests.md#compatibility-rules)
+Pure 360 uses the console conversions available in Unlimited, plus the shared HD HUD and vehicle remaster. Xtreme contains the complete Pure resource set. [Package inventory](installer/manager/README.md) · [Folder checks and backups](docs/player-guide.md#install-or-update)
 
 ## Local split screen
 
@@ -49,7 +44,7 @@ On 64-bit Windows, Setup can give the game up to 4 GB of virtual address space b
 
 Open **Quick Race** and select two, three or four players. Connect controllers before joining, or press **Enter** to join on keyboard and **Tab** to add another keyboard player. Assign devices and change bindings in **Local controls**. Each driver gets a camera, minimap, position table and tachometer.
 
-**New in 1.1.1** · Keyboard steering reaches the game's handling model on the first input sample. Split screen avoids repeated minimap searches and HUD layout calculations. In both solo and split screen, the tachometer scale follows each car's engine. A downshift can raise the needle while you slow down. At a stop it shows idle RPM, reaching zero when the engine reports zero.
+Split screen avoids repeated minimap searches and HUD layout calculations. In both solo and split screen, the tachometer scale follows each car's engine. A downshift can raise the needle while you slow down. At a stop it shows idle RPM, reaching zero when the engine reports zero.
 
 Police and Speedbreaker are disabled in split-screen races. Tollbooth is solo only. **Very Hard** in solo Quick Race is experimental. [Layouts, default keys and troubleshooting](docs/player-guide.md#local-split-screen)
 
@@ -57,11 +52,9 @@ Police and Speedbreaker are disabled in split-screen races. Tollbooth is solo on
 
 ![Rockport streets and skyline](docs/images/v1.1.1/skyline.jpg)
 
-The seven illustrated changes use edited solo gameplay captures. The installer preview shows the actual wizard. [How the artwork was made](installer/artwork/README.md#rockport-photography-and-lettering)
+Unlimited converts console textures, garage assets and lighting data into resources the PC engine can load. Adjust **Bloom** and **Lens Flare** independently, choose shadows up to 4096 pixels and switch between fullscreen, borderless and windowed play. [Xbox 360 integration](docs/xbox-360-integration.md)
 
-Unlimited converts console textures, garage assets and lighting data into resources the PC engine can load. Adjust **Bloom** and **Lens Flare** independently, choose shadows up to 4096 pixels and switch between fullscreen, borderless and windowed play. On compatible Spanish installations, Standard also pairs the 4K EA opening with its matching 119-frame VP6 for localized audio and timing. [Xbox 360 integration](docs/xbox-360-integration.md)
-
-Version 1.1.1 keeps the startup quality preset from switching the game back to a smaller resolution. The Xbox 360 renderer now sizes its buffers to the active DirectX 9 output after startup and display resets. This addresses a case where the garage and menus occupied only the upper-left corner. DirectX 11, DirectX 12 and Vulkan presentation remain experimental.
+Unlimited keeps the startup quality preset from switching the game back to a smaller resolution. The Xbox 360 renderer now sizes its buffers to the active DirectX 9 output after startup and display resets. This addresses a case where the garage and menus occupied only the upper-left corner. DirectX 11, DirectX 12 and Vulkan presentation remain experimental.
 
 ## DISCX and sound
 
@@ -88,8 +81,8 @@ Automatic lightweight rendering starts at 0.8 scale and reduces ambient occlusio
 - [Save recovery](docs/save-recovery.md) explains how Unlimited checks writes, keeps profile revisions and recovers a damaged save.
 - [Report a problem](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/issues/new) with the game version, graphics settings, track and player count. For steering issues, include the device and keys or buttons involved. Remove personal paths from logs.
 - [Runtime source map](src/README.md) / [Installer components](installer/README.md) / [Test index](tests/README.md)
-- [Build from source](docs/build.md) on Windows. Start with `./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/runtime-dev` for a development installer. [Standard builds](docs/build.md#standard-all-in-one-installer) require additional game and asset inputs.
-- [1.1.1 verification](docs/verification-1.1.1.md) · [Reproduce the checks](docs/compatibility-tests.md) · [Renderer lab](docs/renderer/README.md) · [Changelog](docs/CHANGELOG.md)
+- [Build from source](docs/build.md) on Windows. Start with `./installer/build.ps1 -RuntimeOnly -OutputDirectory ./dist/runtime-dev` for a development installer. [Manager builds](installer/manager/README.md) require additional local inputs.
+- [1.1.2 verification](docs/verification-1.1.2.md) · [Reproduce the checks](docs/compatibility-tests.md) · [Renderer lab](docs/renderer/README.md) · [Changelog](docs/CHANGELOG.md)
 
 ## Credits and licensing
 

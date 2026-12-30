@@ -27,6 +27,7 @@ LANGUAGES = {
     'da': ('Danish', '0406', 'Dansk'),
 }
 TABLES = {
+    'manager/Messages.iss': 'Essentials PackHint PackInvalid PackConflict PackSpace PackNews',
     'Messages.iss': """
         WrongGame GameOpen BackupFailed AssetTitle AssetSubtitle AssetInstructions
         UpscaledHudSource HDCutsceneSource AssetImportFailed AssetConflict WrongHudSource
@@ -87,8 +88,10 @@ def read_table(path, custom=False):
 def check_custom(script):
     names = set()
     for filename, keys in TABLES.items():
-        require(script.count(f'#include "include\\{filename}"') == 1, f'Check inclusion of {filename}')
-        table = read_table(INCLUDES / filename, custom=True)['CustomMessages']
+        path = INSTALLER / filename if '/' in filename else INCLUDES / filename
+        include = path.relative_to(INSTALLER).as_posix().replace('/', '\\')
+        require(script.count(f'#include "{include}"') == 1, f'Check inclusion of {filename}')
+        table = read_table(path, custom=True)['CustomMessages']
         expected = {f'{lang}.{key}' for lang in LANGUAGES for key in keys.split()}
         require(table.keys() == expected, f'{filename} missing or unexpected {sorted(table.keys() ^ expected)}')
         require(names.isdisjoint(keys.split()), f'{filename} redefines an existing key')

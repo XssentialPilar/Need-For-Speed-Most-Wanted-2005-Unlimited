@@ -1,8 +1,17 @@
 # Changelog
 
+## v1.1.2 · Unlimited Manager
+
+[Release notes](releases/v1.1.2.md) · [Installation guides](installation/README.md) · [Verification](verification-1.1.2.md)
+
+- Split-screen digital steering starts at 18% and builds to full lock over 160 ms. Releasing clears the input immediately. Reversing restarts the ramp.
+- Unlimited Manager installs essentials by default and accepts one optional resource archive. It checks the archive size and SHA-256 before import.
+- Pure 360 and Xtreme share the 295-file HD interface and 209 vehicle files. Xtreme adds the 4K/8K remaster banks and 4K cinematics.
+- Core Update replaces only the runtime on recognized 1.1.0 and 1.1.1 installations, with a backup.
+
 ## v1.1.1 · Standard Edition
 
-[Release notes](releases/v1.1.1.md) · [Installation guides](installation/README.md) · [Seven changes in pictures](images/v1.1.1/README.md) · [Checksums](checksums/v1.1.1.txt)
+[Release notes](releases/v1.1.1.md) · [Seven changes in pictures](images/v1.1.1/README.md) · [Checksums](checksums/v1.1.1.txt)
 
 - Kept the active screen size through startup quality presets and device resets to address a garage and menu rendering in the upper-left corner.
 - The 50-segment progress bar has smoother edges, a transparent background and a short highlight that follows the transfer. Setup respects the Windows animation preference.
@@ -17,7 +26,7 @@
 
 ## v1.1.0 · Stable
 
-[Full Edition](https://drive.google.com/drive/folders/1DQrzy52llUevAgsKr4RMWC3SNps6bStw?usp=drive_link) · [GitHub downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0) · [Installation guides](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/blob/v1.1.0/docs/installation/README.md) · [Verification](verification-1.1.0.md)
+[Verification](verification-1.1.0.md)
 
 - Integrated the SDL3 controller routing fix for PlayStation and other supported gamepads, with refreshed device polling, analog response and rumble adjustments.
 - Updated material occlusion, solar shadow receivers, vehicle lighting, depth handling and scenic blur. Added regression tests for ceiling artifacts, lighting and controller routing.
@@ -26,7 +35,7 @@
 
 ## v1.1.0-beta.4
 
-[GitHub release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.4) · [Full Edition on Google Drive](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Verification](verification-1.1.0-beta.4.md)
+[Verification](verification-1.1.0-beta.4.md)
 
 ### Bloom and Lens Flare
 
@@ -52,19 +61,17 @@
 ### Installers and vehicle remaster
 
 - **Compact Edition (512 MB)** includes the HD interface, Xbox 360 graphics and engine sounds, DISCX, and local split screen in a single EXE. The 8K texture bank, Xbox 360 soundtrack, localized NTSC bundle, and vehicle remaster are supplied by Full Edition. Compact preserves compatible optional content already installed.
-- **Full Edition (9.6 GB)** includes the 8K texture bank, Xbox 360 soundtrack, 69 localized Xbox 360 NTSC VP6 files across 32 scenes, and the native vehicle remaster. Keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` together when installing. [Google Drive files](https://drive.google.com/drive/folders/1d2cEO2FweejIYquQroxGBVEHKVRUqqnp) · [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
+- **Full Edition (9.6 GB)** includes the 8K texture bank, Xbox 360 soundtrack, 69 localized Xbox 360 NTSC VP6 files across 32 scenes, and the native vehicle remaster. Keep `NFSMW-Unlimited-Setup.exe` and `NFSMW-Unlimited-Setup-1.bin` together when installing. [Full Edition SHA-256](checksums/v1.1.0-beta.4-full.txt)
 - The remaster includes 84 model archives, 82 vehicle texture archives, 42 vinyl archives, and one shared texture archive. The preparation tool retains original texture IDs that lack a compatible replacement. The build verifies stock and replacement SHA-256 values. Setup backs up compatible stock archives and preserves the whole installed vehicle set when a file is missing, redirected, or locally modified.
-- **Console Update (268 MB)** updates the runtime and compatible Xbox 360 renderer files on existing Unlimited installations with the Xbox 360 texture bank. It retains existing settings and optional packs. All three installers share the same tested x86 runtime and report Windows file version `1.1.0.4`. [Installer SHA-256 for Compact and Console Update](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/SHA256SUMS.txt)
+- **Console Update (268 MB)** updates the runtime and compatible Xbox 360 renderer files on existing Unlimited installations with the Xbox 360 texture bank. It retains existing settings and optional packs. All three installers share the same tested x86 runtime and report Windows file version `1.1.0.4`.
 
 ### Verification and installation guides
 
 - The installed game reached the title screen at 1920 × 1200 in Direct3D 9 with both optical effects enabled. In the hardware test, a local red-channel halo gained 88 levels out of 255, up from 82 in the prior calibration. The sampled broad highlight and dark region gained zero, with the same result at 0× and 4× MSAA. Lens Flare tests exercised solar rays, headlights, beacons, directional tubes, and occluded or inactive emitters. An earlier in-game run checked the fluorescent fixtures and the transition to daylight in Camden Tunnel. These results describe the scenes and hardware tested.
 - Installed all three packages into isolated PC 1.3 fixtures. Checked shared runtime and controller assets, HEVC files, all 69 Full Edition movies, and all 209 remastered vehicle archives and their stock backups. A separate Full reinstall preserved a modified vehicle set. The sizes and SHA-256 values of the Full EXE and BIN on Google Drive match the verified package. [Verification report](verification-1.1.0-beta.4.md)
-- Updated the README and player guide to explain the Xbox 360 visual reference and the current package choices. Published installation and download guides in 12 languages with edition-specific links, PowerShell SHA-256 checks, and Full EXE/BIN placement instructions. [Language index](installation/README.md) · [Guide ZIP](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/download/v1.1.0-beta.4/NFSMW-Unlimited-Download-Guide.zip)
+- Updated the README and player guide to explain the Xbox 360 visual reference and the current package choices. Published installation and download guides in 12 languages with edition-specific links, PowerShell SHA-256 checks, and Full EXE/BIN placement instructions.
 
 ## v1.1.0-beta.3
-
-[Compact release](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.3)
 
 - Updated the native title gallery with three game artworks, feathered edges, synchronized crossfades and animated pursuit lights.
 - Fixed Enter on the title screen. Keyboard, Xbox and PlayStation prompts follow the active input.
@@ -73,8 +80,6 @@
 - The full setup includes all 69 localized Xbox 360 NTSC VP6 replacements. The installers also include the verified HEVC Spanish EA opening and its decoder.
 
 ## v1.1.0-beta.2
-
-[Downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.2)
 
 ### Graphics and display recovery
 
@@ -92,7 +97,7 @@
 
 ## v1.1.0-beta.1
 
-This beta introduces native save recovery, Xbox 360 world effects in local split screen, and updates to the display and soundtrack controls. The release offers the compact all-in-one installer and a 12-language guide to the full installer and console update. [Downloads](https://github.com/XssentialPilar/Need-For-Speed-Most-Wanted-2005-Unlimited/releases/tag/v1.1.0-beta.1)
+This beta introduces native save recovery, Xbox 360 world effects in local split screen, and updates to the display and soundtrack controls. The release offers the compact all-in-one installer and a 12-language guide to the full installer and console update.
 
 ### Compact distribution
 

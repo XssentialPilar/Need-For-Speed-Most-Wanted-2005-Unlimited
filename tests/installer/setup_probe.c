@@ -8,6 +8,12 @@ enum { track_bytes = 532663556, notify_bytes = 8 * 1024 * 1024 };
 static DWORD progress_thread, progress_calls, progress_position;
 static BOOL progress_invalid, write_complete;
 
+static void WINAPI package_progress(DWORD done, DWORD total) {
+    if (done <= progress_position || done > total || total != 16384) progress_invalid = TRUE;
+    progress_position = done;
+    ++progress_calls;
+}
+
 static void WINAPI track_progress(DWORD written, DWORD verified, DWORD size) {
     const DWORD position = written + verified;
     if (GetCurrentThreadId() != progress_thread || size != track_bytes || written > size ||
@@ -39,6 +45,25 @@ int wmain(int argc, wchar_t **argv) {
     HMODULE dll = LoadLibraryW(argv[1]);
     if (!dll) return 101;
     if (!wcscmp(argv[2], L"tables")) return check_dispatch();
+    if (!wcscmp(argv[2], L"package") && argc == 6) {
+        typedef void (WINAPI *Progress)(DWORD, DWORD);
+        typedef HANDLE (WINAPI *Open)(LPCWSTR, LONGLONG, LPCWSTR, Progress);
+        typedef BOOL (WINAPI *Copy)(HANDLE, LPCWSTR, LONGLONG, LONGLONG);
+        Open open_package = (Open)GetProcAddress(dll, "OpenResourcePackage");
+        Copy copy_slice = (Copy)GetProcAddress(dll, "CopyResourceSlice");
+        const LONGLONG size = 16 * 1024 * 1024;
+        if (!open_package || !copy_slice) return 113;
+        if (open_package(argv[3], size - 1, argv[4], NULL) ||
+            open_package(argv[3], size, L"0000000000000000000000000000000000000000000000000000000000000000", NULL))
+            return 114;
+        HANDLE file = open_package(argv[3], size, argv[4], package_progress);
+        if (!file || progress_invalid || progress_calls < 2 || progress_position != 16384) return 115;
+        if (copy_slice(file, argv[5], -1, 1) || copy_slice(file, argv[5], 0, 0) ||
+            copy_slice(file, argv[5], size - 1, 2) || copy_slice(file, argv[5], 1LL << 35, 8)) return 116;
+        if (!copy_slice(file, argv[5], 17, size - 23) || copy_slice(file, argv[5], 2, 3)) return 117;
+        CloseHandle(file);
+        return 0;
+    }
     if (!wcscmp(argv[2], L"check") && argc == 4) {
         typedef DWORD (WINAPI *Check)(const wchar_t *);
         Check check = (Check)GetProcAddress(dll, "VerifyGameDirectory");

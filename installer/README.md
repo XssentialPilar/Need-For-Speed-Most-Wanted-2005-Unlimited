@@ -1,5 +1,7 @@
 # Installer source
 
+For the modular **Unlimited Manager 1.1.2** build, see the [package inventory, upgrade paths and build instructions](manager/README.md). The older Standard and Full build recipes remain available below.
+
 Run the commands in the [build guide](../docs/build.md) from the repository root. [build.ps1](build.ps1) prepares the selected assets, builds the native helper and invokes Inno Setup with [Unlimited.iss](Unlimited.iss). The script supplies generated file lists and the temporary payload path. Building the ISS file alone skips that preparation.
 
 ## Setup components
