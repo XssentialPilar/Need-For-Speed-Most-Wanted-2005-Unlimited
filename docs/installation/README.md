@@ -14,16 +14,22 @@ Use the Manager for new installations, updates and repairs. If you already have 
 
 ## Optional resources
 
-[**Pure 360 Package**](https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk) · 8.17 GB · [Google Drive folder](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?hl=es)
+| Optional download | Size | Included resources |
+| --- | ---: | --- |
+| [**Pure 360 Package**](https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk) | 8.17 GB | Xbox 360 track and EA TRAX, localized VP6 scenes, 209 remastered vehicle files and the 295-file HD interface |
+| [**Xtreme Package**](https://drive.google.com/file/d/1VYOx0rxTWez--XkmgPq1wbsMpwtSPT-Y/view?usp=drivesdk) | 14.95 GB | Everything in Pure 360 plus remastered textures, 4K/8K roads and 4K HEVC video |
 
-For the best available download speed from Google Drive, we recommend [JDownloader 2](https://jdownloader.org/download/index). Copy the **Pure 360** file link into JDownloader and keep the ZIP intact. Speed depends on your connection and Google Drive limits.
+**Download only one ZIP.** For the best available speed from [Google Drive](https://drive.google.com/drive/folders/1l_FDzXc2m_Aq71TXzJtKQNYlowg-eF3g?hl=es), we recommend [JDownloader 2](https://jdownloader.org/download/index). Copy the file link from the table into JDownloader and keep the ZIP intact. Speed depends on your connection and Google Drive limits.
 
 1. Close the game and back up your saves.
-2. Put `Pure 360 Package.zip` beside the Manager, or choose the ZIP with **Browse**.
-3. Select the game folder containing `speed.exe`. Select **Pure 360 Package** to install the pack, or leave **Essentials only** selected for the base install.
+2. Place `Pure 360 Package.zip` or `Xtreme Package.zip` beside the Manager, or use **Browse** to locate your ZIP.
+3. Select the game folder containing `speed.exe`. Choose the matching package, or leave **Essentials only** selected to install without a ZIP.
 
-The Manager checks the archive before installation. The SHA-256 for `Pure 360 Package.zip` is `ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd`.
+The Manager checks the selected archive before installation. For a manual check, compare its SHA-256 with the matching entry below.
 
-**Xtreme Package** is not available yet. Only one resource pack can be selected at a time.
+| Resource archive | SHA-256 |
+| --- | --- |
+| `Pure 360 Package.zip` | `ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd` |
+| `Xtreme Package.zip` | `06473fee4ab1e12916fd9d66f23681c0e6d88f2c582df40eb03dba4f77dd269a` |
 
-In the guide archive, `DOWNLOAD.url` opens the Manager download, `PURE-360.url` opens the optional ZIP on Google Drive and `SHA256-GITHUB.url` opens the checksums for the GitHub files.
+In the guide archive, `DOWNLOAD.url` opens the Manager download. `PURE-360.url` and `XTREME.url` open the respective ZIPs on Google Drive. `SHA256-GITHUB.url` opens the checksums for the Manager and the guide archive.

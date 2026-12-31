@@ -175,8 +175,8 @@ def detection(args):
         print('PASS no archive, Pure alone, Xtreme alone', flush=True)
 
 
-def check_guides():
-    """The guide bundle and release manifest must agree on one installer."""
+def check_guides(work):
+    """Check the installer and both optional downloads against their catalogs."""
     docs = HUD.parents[1] / 'docs'
     guides = docs / 'installation'
     manager = EXE.replace(' ', '-')
@@ -184,18 +184,40 @@ def check_guides():
     assert [line.split('  ')[1] for line in entries] == [manager, 'Unlimited-Installation-Guides-1.1.2.zip']
     shortcuts = {p.name: p.read_text(encoding='ascii').splitlines()[1].removeprefix('URL=')
                  for p in guides.glob('*.url')}
-    assert set(shortcuts) == {'DOWNLOAD.url', 'SHA256-GITHUB.url', 'PURE-360.url'}
+    links = {'pure': 'PURE-360.url', 'xtreme': 'XTREME.url'}
+    assert set(shortcuts) == {'DOWNLOAD.url', 'SHA256-GITHUB.url', *links.values()}
     assert shortcuts['DOWNLOAD.url'].endswith('/releases/download/v1.1.2/' + manager)
     assert shortcuts['SHA256-GITHUB.url'].endswith('/releases/download/v1.1.2/SHA256SUMS.txt')
-    assert shortcuts['PURE-360.url'].startswith('https://drive.google.com/file/d/')
+    packages = {}
+    file_ids = set()
+    for key, shortcut in links.items():
+        url = shortcuts[shortcut]
+        match = re.fullmatch(r'https://drive\.google\.com/file/d/([\w-]+)/view(?:\?.*)?', url)
+        assert match and match[1] not in file_ids, shortcut
+        file_ids.add(match[1])
+        with (work / (key + '.txt')).open(encoding='ascii') as catalog:
+            size, checksum = catalog.readline().strip().split('|')
+        packages[key] = (url, f'{int(size) / 1e9:.2f} GB', checksum)
     languages = sorted(guides.glob('README.??.txt'))
     assert len(languages) == 12
     for path in [guides / 'README.md', *languages]:
         text = path.read_text(encoding='utf-8-sig')
         assert set(re.findall(r'[\w.-]+\.url\b', text, re.I)) == set(shortcuts), path
-        assert shortcuts['PURE-360.url'] in text and 'https://jdownloader.org/download/index' in text, path
+        assert 'https://jdownloader.org/download/index' in text, path
+        for key, (url, size, checksum) in packages.items():
+            name = NAMES[key]
+            assert any(name in line and size in line for line in text.splitlines()), (path, name)
+            if path.suffix == '.txt':
+                assert f'{name}.zip\n{url}\nSHA-256   {checksum}' in text, (path, name)
+            else:
+                assert f'[**{name}**]({url})' in text and checksum in text, (path, name)
         executables = set(re.findall(r'[\w.-]+\.exe\b', text, re.I))
         assert manager in executables and executables <= {manager, 'speed.exe'}, path
+    for path in (docs.parent / 'README.md', docs / 'player-guide.md', docs / 'releases/v1.1.2.md'):
+        text = path.read_text(encoding='utf-8-sig')
+        for key, (url, size, _) in packages.items():
+            assert any(url in line and NAMES[key] in line and size in line
+                       for line in text.splitlines()), (path, key)
 
 
 def repair(args):
@@ -230,7 +252,7 @@ if __name__ == '__main__':
         parser.add_argument(arg,type=lambda value: Path(value).resolve(strict=True))
     parser.add_argument('--run',nargs='+',choices=['controls','pure','xtreme','detection','repair'],default=[])
     args = parser.parse_args()
-    check_guides()
+    check_guides(args.work)
     data = {k:inventory(k,args.output,args.work) for k in NAMES}
     assert data['pure'].items() < data['xtreme'].items()
     for key in args.run:

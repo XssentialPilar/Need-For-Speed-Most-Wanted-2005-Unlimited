@@ -10,6 +10,7 @@ The installation checks used disposable Windows PC 1.3 directories. The resource
 | --- | --- |
 | Manager selection | Essentials remained the default with no ZIP, either ZIP and both ZIPs present. Conflicting and incomplete inputs were rejected. |
 | Resource catalogs | Verified 748 Pure and 819 Xtreme paths. The 748 shared paths have the same content. Each includes the complete 295-file HUD group. |
+| [Google Drive downloads](player-guide.md#resource-profiles) | The size and SHA-256 of each shared ZIP matched the local archive and the Manager catalog. All 715 distinct Xtreme payloads passed ZIP CRC and SHA-256 checks. |
 | Installation and backups | Tested both profiles on disposable copies. The final Pure run includes the HD interface. Xtreme was installed before the Pure-only HUD change and its catalog was checked again afterward. |
 | Updates and repairs | Ran the published Manager without ZIPs on fixtures with 1.1.0, 1.1.1 and 1.1.2 runtimes. It backed up the older DLLs, restored missing controller, DISCX, lighting and texture files, and preserved the existing INI and a file in the music folder. |
 | Localization | Checked 43 custom entries in each of 12 languages and 3,514 Inno Setup language entries. |

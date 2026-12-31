@@ -19,9 +19,11 @@ eller finde den med Gennemse. Vælg kun én pakke. Arkiverne distribueres separa
 
   • Kun grundfiler
   • Pure 360 Package.zip   ·   Tilgængelig   ·   8.17 GB
-  • Xtreme Package.zip     ·   Endnu ikke tilgængelig
+  • Xtreme Package.zip     ·   Tilgængelig   ·   14.95 GB
 
-Pure 360 Package   /   Google Drive   /   PURE-360.url
+Vælg kun én ZIP-fil. Xtreme indeholder allerede alt fra Pure 360.
+
+Google Drive   /   PURE-360.url   /   XTREME.url
 For at få den bedst mulige downloadhastighed fra Google Drive anbefaler vi JDownloader
 2. Indsæt fillinket i JDownloader, og lad ZIP-filen være pakket. Hastigheden afhænger
 af din forbindelse og begrænsningerne i Google Drive.
@@ -29,6 +31,10 @@ af din forbindelse og begrænsningerne i Google Drive.
 Pure 360 Package.zip
 https://drive.google.com/file/d/1zumuom7X5ruLYg8zluS2yS8pnPMkvtB6/view?usp=drivesdk
 SHA-256   ca1ededb4ff1317b8f608ab6cd81dbe7d56356c1042b5349c7d4823711b2d0fd
+
+Xtreme Package.zip
+https://drive.google.com/file/d/1VYOx0rxTWez--XkmgPq1wbsMpwtSPT-Y/view?usp=drivesdk
+SHA-256   06473fee4ab1e12916fd9d66f23681c0e6d88f2c582df40eb03dba4f77dd269a
 
 JDownloader 2
 https://jdownloader.org/download/index
